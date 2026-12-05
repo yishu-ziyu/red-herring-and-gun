@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Red Herring and Gun — Multi-Agent API Server",
   "type": "module",
+  "overrides": {
+    "proxy-addr": "^2.0.8"
+  },
   "scripts": {
     "start": "node dist/server/src/index.js",
     "build": "tsc",
