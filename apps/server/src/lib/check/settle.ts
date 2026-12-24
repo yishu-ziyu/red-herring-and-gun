@@ -68,7 +68,7 @@ export function settle(points: Point[], pages: Page[], draft: Draft): Verdict {
     }
     if (point.kind === "forecast" && row?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
     const label = row && backed(row.label, evidence) ? row.label : "unresolved";
-    return { point, label, evidence, reason: row && label === row.label ? row.reason : "没有找到能直接证明或推翻它的原文。", missing: row?.missing ?? "" };
+    return { point, label, evidence, reason: row && label === row.label ? row.reason : "没有找到能直接证明或推翻它的原文。", missing: row?.missing ?? "", ...(label === "false" && row && row.harm !== "none" ? { harm: row.harm } : {}) };
   });
 
   const quotesFailed = verdicts.some((v) => v.point.main && v.label === "unresolved" && (draft.points.find((p) => p.id === v.point.id)?.label ?? "unresolved") !== "unresolved");

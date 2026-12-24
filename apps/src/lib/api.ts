@@ -5,7 +5,7 @@ import type { LabelKey } from "@shared/domain/labels";
 export type { Snapshot };
 export type Status = "accepted" | "extracting" | "investigating" | "judging" | "cancelling" | "completed" | "cancelled" | "interrupted";
 export type Run = { runId: string; status: Status; createdAt: number; lastEventSeq: number; snapshot: Snapshot };
-export type HistoryRow = { runId: string; status: Status; createdAt: number; claim: string; label: LabelKey | null };
+export type HistoryRow = { runId: string; status: Status; createdAt: number; claim: string; label: LabelKey | null; harmful: boolean };
 export type Quota = { remaining: number; total: number; enforced: boolean };
 export type Sample = { id: string; snapshot: Snapshot };
 

@@ -182,6 +182,8 @@ const InvestigationClaimSchema = Type.Object(
     /** 这一截的标签与一句理由；有判断才有。 */
     label: Type.Optional(InvestigationLabelSchema),
     reason: Type.Optional(Type.String()),
+    /** 这一点不属实，而且照做会直接伤身体或丢钱。 */
+    harm: Type.Optional(Type.Union([Type.Literal("body"), Type.Literal("money")])),
     /** 判断透明补充（审计新增）：该命题「仍不能推出什么」，来自生产 boundary 字段。 */
     boundary: Type.Optional(Type.String()),
     evidence: Type.Array(InvestigationEvidenceLinkSchema),

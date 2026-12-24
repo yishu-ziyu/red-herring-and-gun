@@ -1,9 +1,8 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话一直在最上面，结论长在它下面。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { Check as Tick, Copy, Link2, RotateCcw } from "lucide-react";
-import { labelText } from "@shared/domain/labels";
 import { createShare, isOver, startCheck, stopCheck, type Run, type Snapshot } from "@/lib/api";
-import { dayOf, messageOf, pointsOf, replyText, TONE_TEXT, toneOf, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
+import { dayOf, messageOf, pointsOf, replyText, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { navigate } from "@/lib/route";
 import { Message } from "./Message";
 import { PageList } from "./Pages";
@@ -66,7 +65,7 @@ function useSeconds(since: number) {
 }
 
 function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run?: Run }) {
-  const { label, answer, twist, advice } = verdictOf(snapshot)!;
+  const { label, headline, under, tone, answer, twist, advice } = verdictOf(snapshot)!;
   const alone = points.length === 1;
   const read = snapshot.sources.filter((source) => source.material !== "user-intake");
   const used = new Set(points.flatMap((point) => point.quotes.filter((quote) => quote.role !== "background").map((quote) => quote.source.id)));
@@ -74,7 +73,8 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
   return (
     <>
       <section className="animate-arrive" data-verdict>
-        <h1 data-label className={cx("font-serif text-2xl font-bold", TONE_TEXT[toneOf(label)])}>{labelText(label)}</h1>
+        <h1 data-headline data-label={label} className={cx("font-serif text-2xl font-bold", TONE_TEXT[tone])}>{headline}</h1>
+        {under ? <p className={cx("mt-1 text-base font-semibold", TONE_TEXT[tone])}>{under}</p> : null}
         <p data-answer className="mt-3 text-lg font-medium">{answer}</p>
         {twist || advice ? (
           <dl className="mt-5 grid gap-x-4 gap-y-2 text-base sm:grid-cols-[auto_1fr]">

@@ -1,4 +1,5 @@
 import type { LabelKey } from "../../../../shared/domain/labels.js";
+import type { Harm } from "../../../../shared/investigation/harm.js";
 
 export type PointKind = "fact" | "forecast" | "opinion" | "private";
 
@@ -23,7 +24,7 @@ export type Page = {
 export type Stance = "supports" | "refutes" | "background";
 export type Evidence = { page: Page; quote: string; stance: Stance };
 
-export type PointVerdict = { point: Point; label: LabelKey; reason: string; evidence: Evidence[]; missing: string };
+export type PointVerdict = { point: Point; label: LabelKey; reason: string; evidence: Evidence[]; missing: string; harm?: Harm };
 
 export type Verdict = {
   label: LabelKey;

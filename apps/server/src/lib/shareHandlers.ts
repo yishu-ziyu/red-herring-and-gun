@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import type { Request, Response } from "express";
 import { isLabelKey, labelText } from "../../../shared/domain/labels.js";
 import type { InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import { doNotFollow } from "../../../shared/investigation/harm.js";
 import { guestFromRequest } from "./guestIdentity.js";
 import { reserveQuota } from "./quotaLedger.js";
 import type { PublishedRunResult, RunRecord } from "./runStore.js";
@@ -108,8 +109,9 @@ export function createShareHandlers(deps: {
       const found = lookUp(String(req.params.shareId ?? ""));
       const conclusion = found.state === "ok" ? found.snapshot.conclusion : undefined;
       const claim = found.state === "ok" ? found.snapshot.originalClaim.replace(/\s+/g, " ").slice(0, 40) : "";
-      const title = conclusion && isLabelKey(conclusion.label) ? `${labelText(conclusion.label)}：${claim}` : "红鲱鱼与枪";
-      const description = conclusion ? conclusion.reason ?? conclusion.directAnswer : found.state === "ok" ? "" : MESSAGES[found.state];
+      const stop = found.state === "ok" ? doNotFollow(found.snapshot) : null;
+      const title = conclusion && isLabelKey(conclusion.label) ? `${stop?.headline ?? labelText(conclusion.label)}：${claim}` : "红鲱鱼与枪";
+      const description = conclusion ? `${stop ? `${stop.why}。` : ""}${conclusion.reason ?? conclusion.directAnswer}` : found.state === "ok" ? "" : MESSAGES[found.state];
       const head = [
         `<title>${escapeHtml(title)}</title>`,
         `<meta name="description" content="${escapeHtml(description)}">`,

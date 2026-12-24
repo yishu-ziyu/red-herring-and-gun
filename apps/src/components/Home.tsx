@@ -1,9 +1,8 @@
 /** 首页：贴进来，开始查。下面是真查过的例子，点开就能看，不用等。 */
 import { useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
-import { labelText } from "@shared/domain/labels";
 import { loadQuota, loadSamples, startCheck, type Quota, type Sample } from "@/lib/api";
-import { dayOf, messageOf, TONE_TEXT, toneOf, verdictOf } from "@/lib/present";
+import { dayOf, messageOf, TONE_TEXT, verdictOf } from "@/lib/present";
 import { hrefOf, navigate } from "@/lib/route";
 import { Button, cx, Problem } from "./ui";
 
@@ -127,10 +126,10 @@ function Samples() {
                 onClick={(event) => { if (!event.metaKey && !event.ctrlKey) { event.preventDefault(); navigate({ view: "sample", id }); } }}
                 className="group grid gap-x-4 py-4 sm:grid-cols-[6rem_1fr]"
               >
-                <span className={cx("font-serif text-lg font-bold", TONE_TEXT[toneOf(verdict.label)])}>{labelText(verdict.label)}</span>
+                <span className={cx("font-serif text-lg font-bold", TONE_TEXT[verdict.tone])}>{verdict.headline}</span>
                 <span>
                   <span className="line-clamp-2 text-base group-hover:underline">{messageOf(snapshot.originalClaim)}</span>
-                  <span className="mt-1 block text-sm text-soft">{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
+                  <span className="mt-1 block text-sm text-soft">{verdict.under ? `${verdict.under}。` : ""}{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
                 </span>
               </a>
             </li>

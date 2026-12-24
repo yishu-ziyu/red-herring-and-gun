@@ -50,7 +50,7 @@ export function toSnapshot(state: CheckState): InvestigationSnapshotV1 {
       checkability: point.kind === "opinion" ? "not-applicable" : "checkable",
       progress: judged ? "complete" : phase === "interrupted" ? "interrupted" : phase === "decomposed" ? "pending" : "searching",
       judgment: judged ? labelToJudgment(judged.label) : null,
-      ...(judged ? { label: judged.label, reason: judged.reason } : {}),
+      ...(judged ? { label: judged.label, reason: judged.reason, ...(judged.harm ? { harm: judged.harm } : {}) } : {}),
       evidence: judged?.evidence.map(toEvidence) ?? [],
       gaps: judged?.missing ? [{ id: `${point.id}-gap`, claimId: point.id, description: judged.missing, status: "open" }] : [],
     };

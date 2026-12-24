@@ -2,6 +2,7 @@
 import type { InvestigationClaim, InvestigationSource, InterruptionReason } from "@shared/investigation/schema";
 import { isLabelKey, judgmentToLabel, LABEL_TONE, labelText, type LabelKey } from "@shared/domain/labels";
 import type { Snapshot } from "./api";
+import { doNotFollow } from "@shared/investigation/harm";
 
 export type Tone = "yes" | "half" | "no" | "open";
 const TONE: Record<(typeof LABEL_TONE)[LabelKey], Tone> = { positive: "yes", mixed: "half", negative: "no", muted: "open" };
@@ -23,7 +24,7 @@ export function dayOf(value: string | number | undefined): string {
 }
 
 export type Quote = { text: string; around: string; role: "support" | "contradict" | "background"; source: InvestigationSource; href: string };
-export type PointView = { id: string; n: number; claim: string; span: { start: number; end: number } | null; label: LabelKey | null; reason: string; missing: string; quotes: Quote[] };
+export type PointView = { id: string; n: number; claim: string; span: { start: number; end: number } | null; label: LabelKey | null; reason: string; missing: string; harmful: boolean; quotes: Quote[] };
 
 const labelOf = (row: { label?: string; judgment: InvestigationClaim["judgment"] }): LabelKey | null =>
   isLabelKey(row.label) ? row.label : row.judgment ? judgmentToLabel(row.judgment) : null;
@@ -38,6 +39,7 @@ export function pointsOf(snapshot: Snapshot): PointView[] {
   const sources = new Map(snapshot.sources.map((source) => [source.id, source]));
   return snapshot.claims.map((claim, i) => ({
     id: claim.id, n: i + 1, claim: claim.text, span: claim.originalSpan ?? null, label: labelOf(claim), reason: claim.reason ?? "",
+    harmful: claim.label === "false" && claim.harm !== undefined,
     missing: claim.gaps.find((gap) => gap.status === "open")?.description ?? "",
     quotes: claim.evidence.flatMap((link): Quote[] => {
       const source = sources.get(link.sourceId);
@@ -47,14 +49,19 @@ export function pointsOf(snapshot: Snapshot): PointView[] {
   }));
 }
 
-export type VerdictView = { label: LabelKey; answer: string; twist: string; advice: string };
+/** headline 是页面上最大的几个字，under 是它下面补的一句。平时就是判断本身；照做会伤到人时，先说别照做。 */
+export type VerdictView = { label: LabelKey; headline: string; under: string; tone: Tone; harmful: boolean; answer: string; twist: string; advice: string };
 
 export function verdictOf(snapshot: Snapshot): VerdictView | null {
   const { conclusion } = snapshot;
   if (!conclusion) return null;
   const label = labelOf(conclusion) ?? "unresolved";
   const answer = (conclusion.reason ?? conclusion.directAnswer).trim();
-  return { label, answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice ?? "" };
+  const stop = doNotFollow(snapshot);
+  return {
+    label, headline: stop?.headline ?? labelText(label), under: stop ? `${labelText(label)}，${stop.why}` : "", tone: stop ? "no" : toneOf(label), harmful: stop !== null,
+    answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice ?? "",
+  };
 }
 
 const SPOKEN: Record<LabelKey, string> = {
@@ -62,7 +69,7 @@ const SPOKEN: Record<LabelKey, string> = {
   unresolved: "现在还说不准", uncheckable: "没法查证", disputed: "各家说法不一样", opinion: "是个人看法，没有真假",
 };
 
-/** 整段话判成什么，由最站不住的那一点决定，所以引的也是那一点的原文。 */
+/** 整段话判成什么，由最站不住的那一点决定，所以引的也是那一点的原文；照做会出事的排最前。 */
 const WORST_FIRST: LabelKey[] = ["false", "exaggerated", "partly-true", "disputed"];
 const weight = (label: LabelKey | null | undefined) => { const i = label ? WORST_FIRST.indexOf(label) : -1; return i < 0 ? WORST_FIRST.length : i; };
 
@@ -70,9 +77,9 @@ const weight = (label: LabelKey | null | undefined) => { const i = label ? WORST
 export function replyText(snapshot: Snapshot, shareUrl = ""): string {
   const verdict = verdictOf(snapshot);
   if (!verdict) return "";
-  const quote = pointsOf(snapshot).sort((a, b) => weight(a.label) - weight(b.label)).flatMap((point) => point.quotes).find((q) => q.role !== "background");
+  const quote = pointsOf(snapshot).sort((a, b) => Number(b.harmful) - Number(a.harmful) || weight(a.label) - weight(b.label)).flatMap((point) => point.quotes).find((q) => q.role !== "background");
   return [
-    `我查了一下，这段话${SPOKEN[verdict.label]}。`,
+    verdict.harmful ? `我查了一下，这段话别照做，${doNotFollow(snapshot)!.why}。` : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
     verdict.answer,
     quote ? `${siteOf(quote.source)}原文：“${quote.text}”\n${quote.source.url}` : "",
     shareUrl ? `完整的核对过程：${shareUrl}` : "",

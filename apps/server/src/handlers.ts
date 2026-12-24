@@ -9,6 +9,7 @@ import { isTerminalStatus, openRunStore, type RunRecord } from "./lib/runStore.j
 import { createShareHandlers } from "./lib/shareHandlers.js";
 import { toPublicStreamEvent } from "./http/publicStream.js";
 import { createSseWriter } from "./http/sseChannel.js";
+import { doNotFollow } from "../../shared/investigation/harm.js";
 
 const TOTAL_TIMEOUT_MS_DEFAULT = 240_000;
 const MAX_CLAIM_CHARS = 8_000;
@@ -76,6 +77,7 @@ export function createHandlers(env: Record<string, string>) {
       runId: run.runId, status: run.status, createdAt: run.createdAt,
       claim: run.snapshot?.originalClaim ?? runs.getInput(run.runId)?.claim ?? "",
       label: run.snapshot?.conclusion?.label ?? null,
+      harmful: run.snapshot ? doNotFollow(run.snapshot) !== null : false,
     })) : [] });
   });
 

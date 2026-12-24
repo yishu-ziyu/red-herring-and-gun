@@ -56,7 +56,7 @@ async function run() {
 
   const label = await text("[data-label]");
   const answer = await text("[data-answer]");
-  record("one of the 9 labels and one sentence of fact", LABELS.includes(label) && answer.length > 0 && answer.length <= 80, `${label}｜${answer}`);
+  record("one of the 9 labels and one sentence of fact", (LABELS.includes(label) || label === "别照做") && answer.length > 0 && answer.length <= 80, `${label}｜${answer}`);
   const quotes = await page.locator("[data-quote]").evaluateAll((rows) => rows.map((row) => ({ role: row.dataset.role, text: row.querySelector("blockquote")?.textContent ?? "", href: row.querySelector("a[href]")?.href ?? "" })));
   record("a decisive label rests on a sentence from an opened page", !NEEDS_QUOTE.includes(label) || quotes.some((q) => q.role !== "background" && q.text.length > 6 && /^https?:/.test(q.href)), `${quotes.length} quotes`);
 

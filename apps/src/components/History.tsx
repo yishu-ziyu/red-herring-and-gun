@@ -55,7 +55,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
               >
                 <span className="line-clamp-2 text-base">{messageOf(row.claim) || "（一张图片）"}</span>
                 <span className="text-sm text-soft">
-                  {row.label && row.status === "completed" ? <b className={cx("mr-2", TONE_TEXT[toneOf(row.label)])}>{labelText(row.label)}</b> : null}
+                  {row.label && row.status === "completed" ? <b className={cx("mr-2", TONE_TEXT[row.harmful ? "no" : toneOf(row.label)])}>{row.harmful ? "别照做" : labelText(row.label)}</b> : null}
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}
                 </span>
               </a>

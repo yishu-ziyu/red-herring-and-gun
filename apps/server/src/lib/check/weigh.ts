@@ -5,9 +5,10 @@ import type { Page, Point, Stance } from "./types.js";
 
 const LABELS = ["true", "mostly-true", "partly-true", "exaggerated", "false", "disputed", "unresolved"] as const;
 type DraftLabel = (typeof LABELS)[number];
+const HARMS = ["none", "body", "money"] as const;
 
 export type Draft = {
-  points: Array<{ id: string; label: DraftLabel; reason: string; evidence: Array<{ source: string; quote: string; stance: Stance }>; missing: string }>;
+  points: Array<{ id: string; label: DraftLabel; reason: string; evidence: Array<{ source: string; quote: string; stance: Stance }>; missing: string; harm: (typeof HARMS)[number] }>;
   label: DraftLabel;
   answer: string;
   twist: string;
@@ -33,6 +34,8 @@ const schema = {
           label: { type: "string", enum: LABELS },
           reason: text,
           missing: text,
+          act: text,
+          harm: { type: "string", enum: HARMS },
         },
         required: ["id", "evidence", "label"],
       },
@@ -64,6 +67,8 @@ true 主要意思对；mostly-true 大意对，没提例外、条件，或细节
 evidence：每点最多 3 条，先放最能定这一点的。quote 从那份材料里逐字抄一句，10 到 80 字，不改字、不拼接、不加省略号。stance 是这句话对这一点的作用：supports、refutes、background。
 reason：一句话说为什么这么判，30 字以内。
 missing：缺什么才能判得更死；不缺就留空。
+act：这一点明着叫人做、或叫人别做的那件事，10 字以内；只是在说一件事，没叫人做什么，写“无”。
+harm：只看 act 这件事本身，真做了会不会直接出事。body 吃错药、停掉该吃的药、该打的针不打、该看的急诊不去、做会受伤或中毒的动作；money 把钱、银行卡号、密码或验证码交出去，或扔掉还能用的钱；其余都写 none。做了只是没用、白忙，或要绕几步才可能出事（比如“也许会耽误别的治疗”），也是 none。
 
 整段的 label：看它最想让人相信的那几点合起来，读者信了会不会上当。
 
@@ -86,6 +91,6 @@ export async function weigh(message: string, points: Point[], pages: Page[], tod
   const draft = output as Partial<Draft> & Pick<Draft, "label" | "answer">;
   return {
     label: draft.label, answer: sentence(draft.answer), twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [],
-    points: (draft.points ?? []).map((p) => ({ ...p, reason: sentence(p.reason), missing: p.missing ?? "", evidence: p.evidence ?? [] })),
+    points: (draft.points ?? []).map((p) => ({ ...p, reason: sentence(p.reason), missing: p.missing ?? "", harm: p.harm ?? "none", evidence: p.evidence ?? [] })),
   };
 }
