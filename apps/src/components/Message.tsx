@@ -29,17 +29,19 @@ export function Message({ text, points }: { text: string; points: PointView[] })
   return (
     <figure data-message>
       <figcaption className="text-sm text-soft">你收到的</figcaption>
-      <blockquote className={cx("mt-2 rounded-2xl rounded-tl-sm border border-line bg-card px-4 py-3 text-base whitespace-pre-wrap sm:px-5", long && !open && "line-clamp-5")}>
-        {pieces.map((piece, i) =>
-          piece.point ? (
-            <a key={i} href={`#point-${piece.point.id}`} className={cx("rounded-sm underline decoration-2 underline-offset-4 transition-colors duration-500", TONE_MARK[toneOf(piece.point.label)])}>
-              {piece.text}
-              {numbered ? <sup className="ml-0.5 inline-block text-sm leading-none font-semibold">{piece.point.n}</sup> : null}
-            </a>
-          ) : (
-            <span key={i}>{piece.text}</span>
-          )
-        )}
+      <blockquote className="mt-2 rounded-2xl rounded-tl-sm border border-line bg-card px-4 py-3 text-base whitespace-pre-wrap sm:px-5">
+        <div className={cx(long && !open && "line-clamp-5")}>
+          {pieces.map((piece, i) =>
+            piece.point ? (
+              <a key={i} href={`#point-${piece.point.id}`} className={cx("rounded-sm underline decoration-2 underline-offset-4 transition-colors duration-500", TONE_MARK[toneOf(piece.point.label)])}>
+                {piece.text}
+                {numbered ? <sup className="ml-0.5 inline-block text-sm leading-none font-semibold">{piece.point.n}</sup> : null}
+              </a>
+            ) : (
+              <span key={i}>{piece.text}</span>
+            )
+          )}
+        </div>
       </blockquote>
       {long ? (
         <button type="button" className="min-h-11 text-sm text-soft hover:text-ink" onClick={() => setOpen(!open)}>
