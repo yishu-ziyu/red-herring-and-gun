@@ -1,20 +1,21 @@
-import type { RunRecorder } from "./runRecorder.js";
-import { ARTICLE_TIMEOUT_MS, fetchPage, isPublicHttpUrl, pageCacheFor, UnreachablePageError, type PageCache } from "./publicWeb.js";
+/** 读一个公开网页的正文：先直接读，正文太短再走转读服务。 */
+import { fetchPage, isPublicHttpUrl, UnreachablePageError } from "./publicWeb.js";
 import { isBlockedUrl } from "./ssrfGuard.js";
-import { atomSearchesForAgent, type AtomSearchBundle, type AtomSearchSource } from "./atomSearch.js";
-import { SOURCE_CONTENT_MAX_CHARS } from "../../../shared/investigation/material.js";
+import { dateFromHtml, dateFromUrl } from "../../../shared/investigation/sourceDate.js";
 
-const MAX_URLS = 8;
+const MAX_CHARS = 12_000;
 const JINA_TIMEOUT_MS = 12_000;
 const JINA_MAX_BYTES = 64_000;
 const MIN_CONTENT_CHARS = 200;
 const SHORT_PAGE_CHARS = 600;
 const ACCESS_WALL = /sina visitor system|登录后查看|登录可见|登录后可见|请先登录|需要登录|sign in to continue|log in to continue|\bpassport\.[a-z0-9-]+\.(?:com|cn|net)\b|captcha|access denied|verify you are human/i;
 
-type ContentResult = Pick<AtomSearchSource, "excerptKind" | "fetchStatus" | "fetchNote" | "retrievedAt"> & { snippet?: string; readMethod?: "direct" | "reader" | "blocked" };
-type Attempt = { ok: true; text: string } | { ok: false; status?: number; reason: string };
+/** 跨境线路在握手阶段常被断开，马上再试一次基本能通。 */
+const DROPPED = "connection-dropped";
 
-const ENTITIES: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’", mdash: "—", hellip: "…", middot: "·" };
+type Attempt = { ok: true; text: string; date?: string } | { ok: false; reason: string };
+
+const ENTITIES: Record<string, string> = { nbsp: " ", ensp: " ", emsp: " ", thinsp: "", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’", mdash: "—", hellip: "…", middot: "·" };
 function stripTags(html: string): string {
   return html
     .replace(/<br\s*\/?>/gi, "\n")
@@ -26,7 +27,7 @@ function stripTags(html: string): string {
     .trim();
 }
 
-export function extractArticleText(html: string): string {
+function extractArticleText(html: string): string {
   const cleaned = html
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style|noscript|svg|template|iframe|header|footer|nav|aside|form|select|button)\b[\s\S]*?<\/\1>/gi, "");
@@ -49,13 +50,13 @@ export function extractArticleText(html: string): string {
  * 转读服务返回整页 Markdown，导航、推荐阅读、评论区都在里面，常把一篇几百字的新闻撑过字数上限，
  * 被截断的正文又不能用来支持或反驳。只留正文样子的行。
  */
-export function cleanReaderText(markdown: string): string {
+function cleanReaderText(markdown: string): string {
   return markdown
     .split("\n")
     .map((line) => {
       const withoutImages = line.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
       const links = withoutImages.match(/\[[^\]]*\]\([^)]*\)/g) ?? [];
-      const text = withoutImages.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s*#>|-]+/, "").replace(/\s+/g, " ").trim();
+      const text = withoutImages.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s*#>|-]+/, "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
       const outsideLinks = withoutImages.replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/[\s*#>|·•\-]+/g, "");
       // A line that is only a link (menu item, related headline) is not article text.
       if (links.length > 0 && outsideLinks.length < 10) return "";
@@ -68,48 +69,41 @@ export function cleanReaderText(markdown: string): string {
 
 function failure(error: unknown, parent: AbortSignal): Attempt {
   parent.throwIfAborted();
-  const msg = error instanceof Error ? error.message : String(error);
-  if (error instanceof UnreachablePageError) {
-    return error.reason === "blocked-url" ? { ok: false, status: 451, reason: "地址被安全规则拦截" } : { ok: false, reason: "跳转次数过多" };
-  }
-  if (/TimeoutError|AbortError/.test((error as Error)?.name ?? "") || /timeout|aborted/i.test(msg)) return { ok: false, reason: "超时" };
-  if (/blocked-address/.test(msg)) return { ok: false, status: 451, reason: "地址被安全规则拦截" };
+  if (error instanceof UnreachablePageError) return { ok: false, reason: error.reason };
   const code = (error as { code?: string })?.code ?? "";
-  if (/ENOTFOUND|EAI_AGAIN/.test(code + msg)) return { ok: false, reason: "域名解析失败" };
-  if (/ECONNRESET|ECONNREFUSED|EPIPE|socket hang up|socket disconnected/i.test(code + msg)) return { ok: false, reason: "连接被断开" };
-  if (/CERT|certificate/i.test(code + msg)) return { ok: false, reason: "证书错误" };
-  return { ok: false, reason: `读取出错（${msg.slice(0, 60)}）` };
+  const message = error instanceof Error ? error.message : String(error);
+  return { ok: false, reason: /ECONNRESET|EPIPE|socket hang up|socket disconnected/i.test(code + message) ? DROPPED : message.slice(0, 80) };
 }
 
 function judgeContent(content: string): Attempt {
-  if (ACCESS_WALL.test(content.slice(0, 3000))) return { ok: false, status: 403, reason: "需要登录或验证" };
-  if (content.length < MIN_CONTENT_CHARS) return { ok: false, reason: "正文为空或过短" };
+  if (ACCESS_WALL.test(content.slice(0, 3000))) return { ok: false, reason: "access-wall" };
+  if (content.length < MIN_CONTENT_CHARS) return { ok: false, reason: "too-short" };
   return { ok: true, text: content };
 }
 
-async function readDirect(url: string, parent: AbortSignal, cache: PageCache | undefined, retry = true): Promise<Attempt> {
+async function readDirect(url: string, parent: AbortSignal, retry = true): Promise<Attempt> {
   try {
-    const res = await fetchPage(url, { mode: "article", signal: parent, cache });
-    if (res.status < 200 || res.status >= 300) return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
+    const res = await fetchPage(url, { signal: parent });
+    if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` };
     const type = String(res.headers["content-type"] || "");
-    if (type && !/html|xml|text\/plain/i.test(type)) return { ok: false, reason: `不是网页（${type.split(";")[0]}）` };
-    return judgeContent(extractArticleText(res.text));
+    if (type && !/html|xml|text\/plain/i.test(type)) return { ok: false, reason: "not-a-page" };
+    const date = dateFromHtml(res.text);
+    return { ...judgeContent(extractArticleText(res.text)), ...(date ? { date } : {}) };
   } catch (error) {
     const result = failure(error, parent);
-    // Resets during the TLS handshake are often transient on cross-border links; one quick retry recovers most of them.
-    if (retry && !result.ok && result.reason === "连接被断开") return readDirect(url, parent, cache, false);
+    if (retry && !result.ok && result.reason === DROPPED) return readDirect(url, parent, false);
     return result;
   }
 }
 
 async function readViaJina(url: string, parent: AbortSignal): Promise<Attempt> {
   try {
-    const res = await fetchPage(`https://r.jina.ai/${encodeURIComponent(url)}`, { mode: "article", signal: parent, timeoutMs: JINA_TIMEOUT_MS, maxBytes: JINA_MAX_BYTES, headers: { Accept: "text/plain" } });
-    if (res.status < 200 || res.status >= 300) return { ok: false, status: res.status, reason: `HTTP ${res.status}` };
+    const res = await fetchPage(`https://r.jina.ai/${encodeURIComponent(url)}`, { signal: parent, timeoutMs: JINA_TIMEOUT_MS, maxBytes: JINA_MAX_BYTES, headers: { Accept: "text/plain" } });
+    if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` };
     const text = res.text;
     const returnedUrl = text.match(/^URL Source:\s*(https?:\/\/\S+)/m)?.[1];
-    if (returnedUrl && isBlockedUrl(returnedUrl)) return { ok: false, status: 451, reason: "跳转地址被安全规则拦截" };
-    if (/^Warning:.*(?:[45]\d\d|error)/im.test(text)) return { ok: false, status: 403, reason: "原网站拒绝访问" };
+    if (returnedUrl && isBlockedUrl(returnedUrl)) return { ok: false, reason: "blocked-url" };
+    if (/^Warning:.*(?:[45]\d\d|error)/im.test(text)) return { ok: false, reason: "refused" };
     const start = text.search(/^Markdown Content:\s*$/m);
     return judgeContent(cleanReaderText(start >= 0 ? text.slice(start).replace(/^Markdown Content:\s*/, "") : text));
   } catch (error) {
@@ -117,100 +111,20 @@ async function readViaJina(url: string, parent: AbortSignal): Promise<Attempt> {
   }
 }
 
-async function readSource(url: string, signal: AbortSignal, maxChars: number, cache: PageCache | undefined): Promise<ContentResult> {
-  if (!isPublicHttpUrl(url)) {
-    return { readMethod: "blocked", fetchStatus: "restricted", fetchNote: "网址被安全规则拦截，未读取正文，保留检索摘要" };
-  }
-  const direct = await readDirect(url, signal, cache);
-  // Short direct text usually means the article body is rendered by script; the reader service often gets more.
-  let attempt: Attempt = direct;
-  let readMethod: "direct" | "reader" = "direct";
-  if (!direct.ok || direct.text.length < SHORT_PAGE_CHARS) {
-    const viaJina = await readViaJina(url, signal);
-    if ((viaJina.ok && (!direct.ok || viaJina.text.length > direct.text.length)) || !direct.ok) {
-      attempt = viaJina;
-      readMethod = "reader";
-    }
-  }
-  if (attempt.ok) {
-    const truncated = attempt.text.length > maxChars;
-    return {
-      readMethod,
-      snippet: attempt.text.slice(0, maxChars),
-      excerptKind: "page-excerpt",
-      fetchStatus: truncated ? "truncated" : "fetched",
-      retrievedAt: new Date().toISOString(),
-      ...(truncated ? { fetchNote: "正文较长，只核对了前面一部分；后面的内容未读" } : {}),
-    };
-  }
-  const fails = [direct, attempt] as Array<Extract<Attempt, { ok: false }>>;
-  const restricted = fails.every((f) => f.status !== undefined && [401, 403, 429, 451].includes(f.status));
-  return {
-    readMethod,
-    fetchStatus: restricted ? "restricted" : "failed",
-    fetchNote: `正文没读到（直接读取：${fails[0]!.reason}；转读服务：${fails[1]!.reason}），保留检索摘要`,
-  };
-}
+type PageText = { title: string; text: string; truncated: boolean; /** 网页自己写的发布日期；没写就空着，不猜。 */ date: string };
 
-function unread(source: AtomSearchSource): boolean {
-  return source.excerptKind !== "page-excerpt" && (source.fetchStatus === undefined || source.fetchStatus === "snippet-only");
-}
-
-/** 每个原子取排名靠前的几条，判定前先读原文；总数受 MAX_URLS 限制。 */
-export function pickUrlsToRead(bundle: AtomSearchBundle, perAtom = 3): string[] {
-  const picked = new Set<string>();
-  const lists = atomSearchesForAgent(bundle).map((item) => item.sources.filter((s) => /^https?:\/\//i.test(s.url) && unread(s)));
-  for (let rank = 0; rank < perAtom && picked.size < MAX_URLS; rank++) {
-    for (const list of lists) {
-      const source = list[rank];
-      if (source && picked.size < MAX_URLS) picked.add(source.url);
-    }
+/** 读不到正文时返回 null。 */
+export async function readPageText(url: string, signal: AbortSignal): Promise<PageText | null> {
+  if (!isPublicHttpUrl(url)) return null;
+  const direct = await readDirect(url, signal);
+  let content = direct.ok ? direct.text : "";
+  // 直接读到的字太少，多半是正文靠脚本渲染；转读服务常能读到更多。
+  if (content.length < SHORT_PAGE_CHARS) {
+    const reader = await readViaJina(url, signal);
+    if (reader.ok && reader.text.length > content.length) content = reader.text;
   }
-  return [...picked];
-}
-
-/** 只提升本轮检索材料；不增加搜索或模型调用，所有消费者仍读同一 canonical 材料。 */
-export async function enrichSearchSources(bundle: AtomSearchBundle, signal?: AbortSignal, deadline?: number, selectedUrls: readonly string[] = [], onSource?: () => void, maxChars = SOURCE_CONTENT_MAX_CHARS, recorder?: RunRecorder): Promise<void> {
-  signal?.throwIfAborted();
-  const all = Object.values(bundle.byAtomKey);
-  const urls = new Set<string>();
-  for (const url of selectedUrls) {
-    if (urls.size >= MAX_URLS) break;
-    if (all.some((list) => list.some((source) => source.url === url && unread(source)))) urls.add(url);
-  }
-  if (!urls.size) return;
-  const budget = deadline === undefined ? ARTICLE_TIMEOUT_MS + JINA_TIMEOUT_MS : Math.max(0, deadline - Date.now());
-  const cache = pageCacheFor(signal);
-  const controller = new AbortController();
-  const cancel = () => controller.abort(signal?.reason);
-  signal?.addEventListener("abort", cancel, { once: true });
-  const timer = setTimeout(() => controller.abort(new Error("timeout")), budget);
-  try {
-    await Promise.all([...urls].map(async (url) => {
-      let result: ContentResult;
-      try { result = await readSource(url, controller.signal, maxChars, cache); }
-      catch {
-        signal?.throwIfAborted();
-        result = { fetchStatus: "failed", fetchNote: "正文没读到（本次调查剩余时间不够），保留检索摘要" };
-      }
-      signal?.throwIfAborted();
-      const original = all.flat().find((source) => source.url === url);
-      const { readMethod, ...sourceResult } = result;
-      const materialId = recorder?.recordMaterial({
-        url, kind: result.excerptKind === "page-excerpt" ? "page-excerpt" : "search-snippet",
-        content: result.snippet ?? original?.snippet ?? "",
-        metadata: { ...sourceResult, readMethod: readMethod ?? "unknown", observedAt: new Date().toISOString(), retainedSearchSnippet: result.excerptKind !== "page-excerpt" },
-      });
-      for (const list of all) {
-        for (const source of list) {
-          if (source.url === url && unread(source)) Object.assign(source, { fetchNote: undefined }, sourceResult, materialId && result.excerptKind === "page-excerpt" ? { materialId } : {});
-        }
-      }
-      onSource?.();
-    }));
-    signal?.throwIfAborted();
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", cancel);
-  }
+  if (!content) return null;
+  const [first = "", ...rest] = content.slice(0, MAX_CHARS).split("\n\n");
+  const hasTitle = rest.length > 0 && first.length < 120;
+  return { title: hasTitle ? first.trim() : "", text: hasTitle ? rest.join("\n\n") : content.slice(0, MAX_CHARS), truncated: content.length > MAX_CHARS, date: dateFromUrl(url) ?? ("date" in direct ? direct.date : undefined) ?? "" };
 }

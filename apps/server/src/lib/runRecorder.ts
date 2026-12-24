@@ -4,9 +4,8 @@ import { normalizeInvestigationSourceUrl } from "../../../shared/investigation/s
 import { openDatabase } from "./sqliteStore.js";
 
 type Metadata = Record<string, unknown>;
-export type RecordedMaterial = { materialId: string; runId: string; url: string | null; kind: string; content: string; contentHash: string; metadata: Metadata; createdAt: number };
-type AttemptStatus = "succeeded" | "failed" | "cancelled";
-export class RunRecordingError extends Error {
+type RecordedMaterial = { materialId: string; runId: string; url: string | null; kind: string; content: string; contentHash: string; metadata: Metadata; createdAt: number };
+class RunRecordingError extends Error {
   readonly cause: unknown;
   constructor(cause: unknown) {
     super("调查记录未能持久保存，不能发布本轮结果");
@@ -33,9 +32,6 @@ function serializable(value: unknown): string {
 }
 export interface RunRecorder {
   recordMaterial(input: { url?: string; kind: string; content: string; metadata?: Metadata }): string;
-  startAttempt(input: { stage: string; input: unknown; provider?: string; model?: string; metadata?: Metadata }): string;
-  finishAttempt(id: string, input: { status: AttemptStatus; output?: unknown; error?: string; provider?: string; model?: string; metadata?: Metadata }): void;
-  listMaterials(): RecordedMaterial[];
   getMaterial(materialId: string): RecordedMaterial | null;
   validateSnapshot(snapshot: InvestigationSnapshot, options?: { requireEvidenceMaterials?: boolean }): void;
   assertHealthy(): void;
@@ -110,27 +106,6 @@ export function createRunRecorder(runId: string): RunRecorder {
             createHash("sha256").update(input.content).digest("hex"), serializable(input.metadata ?? {}), Date.now());
         return materialId;
       });
-    },
-    startAttempt(input) {
-      return guard(() => {
-        const attemptId = randomUUID();
-        db.prepare("INSERT INTO run_attempts (attemptId,runId,stage,provider,model,status,input,startedAt,metadata) VALUES (?,?,?,?,?,?,?,?,?)")
-          .run(attemptId, runId, input.stage, input.provider ?? null, input.model ?? null, "running", serializable(input.input), Date.now(), serializable(input.metadata ?? {}));
-        return attemptId;
-      });
-    },
-    finishAttempt(attemptId, input) {
-      guard(() => {
-        const row = db.prepare("SELECT metadata FROM run_attempts WHERE attemptId=? AND runId=? AND status='running'").get(attemptId, runId) as { metadata: string } | undefined;
-        if (!row) throw new Error("Missing or already finished attempt");
-        db.prepare("UPDATE run_attempts SET status=?,output=?,error=?,provider=COALESCE(?,provider),model=COALESCE(?,model),finishedAt=?,metadata=? WHERE attemptId=? AND runId=?")
-          .run(input.status, input.output === undefined ? null : serializable(input.output), input.error ?? null,
-            input.provider ?? null, input.model ?? null, Date.now(), serializable({ ...JSON.parse(row.metadata), ...input.metadata }), attemptId, runId);
-      });
-    },
-    listMaterials() {
-      return guard(() => (db.prepare("SELECT * FROM run_materials WHERE runId=? ORDER BY createdAt, rowid").all(runId) as unknown as Array<{ materialId: string; runId: string; url: string | null; kind: string; content: string; contentHash: string; metadata: string; createdAt: number }>)
-        .map((row) => ({ ...row, metadata: JSON.parse(row.metadata) as Metadata })));
     },
   };
 }

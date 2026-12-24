@@ -16,7 +16,7 @@ import type { GuestIdentity } from "./guestIdentity.js";
 import { loadSnapshot, registerSnapshotSource } from "./jsonSnapshot.js";
 import type { RunOutcome } from "./run/outcome.js";
 
-export type QuotaKind = "check" | "share";
+type QuotaKind = "check" | "share";
 
 /** 一次占位。只有第一次结算生效；run 的占位由 RunService 在 run 落终态时按结局结算。 */
 export type Reservation = {
@@ -30,9 +30,8 @@ const QUOTA_SETTLEMENT: Record<RunOutcome, "commit" | "release"> = {
   completed: "commit",
   reused: "release",
   cancelled: "release",
-  // 超时给了中间结论，照常计费。
-  "timed-out": "commit",
-  "client-gone": "commit",
+  // 没查完就不算用掉一次。
+  "timed-out": "release",
   "server-error": "release",
 };
 

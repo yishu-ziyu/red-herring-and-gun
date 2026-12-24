@@ -1,0 +1,142 @@
+/** 首页：贴进来，开始查。下面是真查过的例子，点开就能看，不用等。 */
+import { useEffect, useRef, useState } from "react";
+import { ImagePlus, X } from "lucide-react";
+import { labelText } from "@shared/domain/labels";
+import { loadQuota, loadSamples, startCheck, type Quota, type Sample } from "@/lib/api";
+import { dayOf, messageOf, TONE_TEXT, toneOf, verdictOf } from "@/lib/present";
+import { hrefOf, navigate } from "@/lib/route";
+import { Button, cx, Problem } from "./ui";
+
+const MAX_IMAGES = 4;
+/** 服务器一次收 10MB；图片转成文本会变大三分之一。 */
+const MAX_BYTES = 7 * 1024 * 1024;
+
+const MOUSE = window.matchMedia("(pointer: fine)").matches;
+
+const toDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = () => reject(new Error("这张图读不了，换一张试试"));
+  reader.readAsDataURL(file);
+});
+
+export function Home() {
+  const [text, setText] = useState("");
+  const [images, setImages] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { loadQuota().then(setQuota, () => {}); }, []);
+  useEffect(() => {
+    const urls = images.map((file) => URL.createObjectURL(file));
+    setPreviews(urls);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, [images]);
+
+  const add = (files: FileList | null | undefined) => {
+    const pictures = [...(files ?? [])].filter((file) => file.type.startsWith("image/"));
+    if (!pictures.length) return false;
+    const next = [...images, ...pictures];
+    setError(next.length > MAX_IMAGES ? `一次最多 ${MAX_IMAGES} 张图，多出来的没有加上` : "");
+    setImages(next.slice(0, MAX_IMAGES));
+    return true;
+  };
+
+  const usedUp = quota?.enforced === true && quota.remaining <= 0;
+  const ready = (text.trim() || images.length) && !busy && !usedUp;
+  const start = async () => {
+    if (!ready) return;
+    if (images.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return setError("图片加起来超过 7MB 了，去掉一张或截小一点");
+    setBusy(true);
+    setError("");
+    try {
+      navigate({ view: "check", id: (await startCheck(text, await Promise.all(images.map(toDataUrl)))).runId });
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="mx-auto w-full max-w-[720px] px-4 pt-8 pb-20 sm:pt-16">
+      <h1 className="font-serif text-2xl font-bold">这段话<span className="text-brand">能信</span>吗？</h1>
+      <p className="mt-3 text-base text-soft">把收到的消息、截图或链接贴进来。我们打开网页逐点核对，每个判断都附上网页里的那句原话。</p>
+
+      <form
+        className="mt-6 rounded-2xl border border-line bg-card p-3 transition-colors focus-within:border-ink/40 sm:p-4"
+        onSubmit={(event) => { event.preventDefault(); void start(); }}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => { event.preventDefault(); add(event.dataTransfer.files); }}
+      >
+        <textarea
+          aria-label="要查的内容"
+          autoFocus={MOUSE}
+          placeholder={MOUSE ? "粘贴到这里，截图也可以直接粘贴或拖进来" : "长按这里粘贴"}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onPaste={(event) => { if (add(event.clipboardData.files)) event.preventDefault(); }}
+          onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void start(); }}
+          className="block field-sizing-content max-h-[40vh] min-h-32 w-full resize-none bg-transparent px-1 text-base outline-none placeholder:text-soft"
+        />
+        {previews.length ? (
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {previews.map((url, i) => (
+              <li key={url} className="relative">
+                <img src={url} alt={`第 ${i + 1} 张图`} className="size-20 rounded-[10px] border border-line object-cover" />
+                <button type="button" aria-label={`去掉第 ${i + 1} 张图`} onClick={() => setImages(images.filter((_, n) => n !== i))} className="absolute -top-2 -right-2 grid size-11 place-items-center">
+                  <span className="grid size-6 place-items-center rounded-full bg-ink text-white"><X className="size-4" aria-hidden /></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <Button look="quiet" className="-ml-1 px-2!" onClick={() => picker.current?.click()} disabled={images.length >= MAX_IMAGES}>
+            <ImagePlus className="size-5" aria-hidden />加截图
+          </Button>
+          <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
+          <div className="flex items-center gap-3">
+            {quota?.enforced ? <span className="text-sm text-soft">{usedUp ? "今天的次数用完了，明天再来" : `今天还能查 ${quota.remaining} 次`}</span> : null}
+            <Button type="submit" look="primary" className="px-6" disabled={!ready} data-start>{busy ? "正在提交" : "查一下"}</Button>
+          </div>
+        </div>
+      </form>
+      {error ? <div className="mt-3"><Problem>{error}</Problem></div> : null}
+      <Samples />
+    </main>
+  );
+}
+
+function Samples() {
+  const [samples, setSamples] = useState<Sample[]>([]);
+  useEffect(() => { void loadSamples().then(setSamples); }, []);
+  if (!samples.length) return null;
+  return (
+    <section className="mt-12">
+      <h2 className="text-sm text-soft">这些是真查过的，点开看完整核对</h2>
+      <ul className="mt-2">
+        {samples.map(({ id, snapshot }) => {
+          const verdict = verdictOf(snapshot);
+          return verdict ? (
+            <li key={id} className="border-t border-line">
+              <a
+                href={hrefOf({ view: "sample", id })}
+                onClick={(event) => { if (!event.metaKey && !event.ctrlKey) { event.preventDefault(); navigate({ view: "sample", id }); } }}
+                className="group grid gap-x-4 py-4 sm:grid-cols-[6rem_1fr]"
+              >
+                <span className={cx("font-serif text-lg font-bold", TONE_TEXT[toneOf(verdict.label)])}>{labelText(verdict.label)}</span>
+                <span>
+                  <span className="line-clamp-2 text-base group-hover:underline">{messageOf(snapshot.originalClaim)}</span>
+                  <span className="mt-1 block text-sm text-soft">{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
+                </span>
+              </a>
+            </li>
+          ) : null;
+        })}
+      </ul>
+    </section>
+  );
+}

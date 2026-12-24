@@ -5,7 +5,7 @@ import { isQuotaReply } from "../models/provider.js";
 
 type Env = Record<string, string>;
 
-export type SearchProviderId =
+type SearchProviderId =
   | "360_search"
   | "any_search"
   | "metaso_search"
@@ -24,13 +24,11 @@ export type SearchSource = {
   publisher?: string;
 };
 
-export type ProviderResult = {
+type ProviderResult = {
   sources: SearchSource[];
-  /** Only for providers that return their own synthesized answer. */
-  answer?: string;
 };
 
-export interface SearchProvider {
+interface SearchProvider {
   id: SearchProviderId;
   label: string;
   configured(env: Env): boolean;
@@ -253,7 +251,7 @@ function mcpSearchRows(data: unknown): unknown[] {
 }
 
 function parseAnySearchMarkdownResults(text: string) {
-  const sections = text.split(/\n###\s+\d+\.\s+/).slice(1);
+  const sections = `\n${text}`.split(/\n###\s+\d+\.\s+/).slice(1);
   return sections.map((section) => {
     const lines = section.split("\n").map((line) => line.trim()).filter(Boolean);
     const title = lines[0] ?? "";
@@ -350,6 +348,8 @@ const providerAnySearch: SearchProvider = {
       data?.result?.content?.[0]?.text ||
       ""
     );
+    // 限流和额度用完时，它照样回 200，只在正文里写一句话；不当成“没有结果”。
+    if (!text.includes("### 1.") && /rate.?limit|quota|api key/i.test(text)) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
     return { sources: mapProviderSources(parseAnySearchMarkdownResults(text)) };
   },
 };
@@ -393,7 +393,6 @@ const providerMetaso: SearchProvider = {
       [];
     return {
       sources: mapProviderSources(Array.isArray(rawItems) ? rawItems : []),
-      answer: String(data?.answer || data?.summary || data?.data?.answer || data?.data?.summary || ""),
     };
   },
 };
@@ -413,7 +412,6 @@ const providerTavily: SearchProvider = {
         query,
         search_depth: setting(env, "TAVILY_SEARCH_DEPTH", "basic"),
         max_results: Number(setting(env, "TAVILY_MAX_RESULTS", "6")),
-        include_answer: true,
         include_raw_content: false,
         include_favicon: true,
         include_usage: true,
@@ -426,7 +424,7 @@ const providerTavily: SearchProvider = {
       ...s,
       snippet: s?.content || s?.raw_content || s?.snippet,
     }));
-    return { sources: mapProviderSources(items), answer: String(data?.answer || "") };
+    return { sources: mapProviderSources(items) };
   },
 };
 
@@ -463,7 +461,7 @@ const providerExa: SearchProvider = {
         s?.text ||
         "",
     }));
-    return { sources: mapProviderSources(items), answer: String(data?.context || "") };
+    return { sources: mapProviderSources(items) };
   },
 };
 
@@ -516,7 +514,7 @@ const providerStepFun: SearchProvider = {
   },
 };
 
-export const SEARCH_PROVIDERS: readonly SearchProvider[] = [
+const SEARCH_PROVIDERS: readonly SearchProvider[] = [
   provider360,
   providerAnySearch,
   providerMetaso,

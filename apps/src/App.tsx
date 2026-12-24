@@ -1,112 +1,68 @@
-// 应用外壳：顶栏照抄 shadcn/ui dashboard-01 的 SiteHeader（https://ui.shadcn.com/blocks#dashboard-01）。
-// 地址见 lib/route.ts：/ 首页，/run/<runId> 运行过程，/result/<runId> 结果；开发模式另认 ?part=… 直达各部分。
-import { lazy, Suspense, useEffect, useState } from "react";
-import { SiteHeader } from "@/components/site-header";
-import { HistorySheet } from "@/components/history-sheet";
-import { Home } from "@/components/home";
-import { ResultView } from "@/components/result/result-view";
-import { ShareView } from "@/components/share-view";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { loadFixtureIndex, loadRun } from "@/lib/data";
-import { displayClaim } from "@/lib/derive";
-import { navigate, useRoute } from "@/lib/route";
-import type { RunData } from "@/lib/types";
+import { useEffect, useState } from "react";
+import { History as Clock } from "lucide-react";
+import { CheckPage } from "@/components/Check";
+import { History } from "@/components/History";
+import { Home } from "@/components/Home";
+import { Button, Problem } from "@/components/ui";
+import { follow, isOver, loadRun, loadSamples, loadShare, type Run, type Snapshot } from "@/lib/api";
+import { navigate, useRoute, type Route } from "@/lib/route";
 
-// 运行过程页单独成块：它带着 Markdown 渲染和动画库，首页、结果页用不上，不该一起下载。
-const RunningView = lazy(() => import("@/components/workbench/running-view").then((m) => ({ default: m.RunningView })));
+type Loaded = { snapshot: Snapshot; run?: Run } | { error: string } | null;
 
-function useRun(run: string) {
-  const [state, setState] = useState<{ run: string; data: RunData | null; error: string }>({ run: "", data: null, error: "" });
+/** 打开一页要的数据；自己发起、还没查完的，接着跟。 */
+function useCheck(route: Route): Loaded {
+  const [loaded, setLoaded] = useState<Loaded>(null);
+  const key = route.view === "home" ? "" : `${route.view}/${route.id}`;
   useEffect(() => {
-    if (!run) return;
+    setLoaded(null);
+    if (route.view === "home") return;
     let alive = true;
-    setState({ run, data: null, error: "" });
-    loadRun(run)
-      .then((data) => alive && setState({ run, data, error: "" }))
-      .catch((error: unknown) => alive && setState({ run, data: null, error: error instanceof Error ? error.message : "读取失败" }));
-    return () => {
-      alive = false;
+    let stop = () => {};
+    const show = (next: Loaded) => { if (alive) setLoaded(next); };
+    const open = async () => {
+      if (route.view === "share") return show({ snapshot: await loadShare(route.id) });
+      if (route.view === "sample") {
+        const sample = (await loadSamples()).find((item) => item.id === route.id);
+        return show(sample ? { snapshot: sample.snapshot } : { error: "没有这个例子" });
+      }
+      let run = await loadRun(route.id);
+      show({ run, snapshot: run.snapshot });
+      if (!alive || isOver(run.status)) return;
+      stop = follow(run, (change) => {
+        run = { ...run, ...change };
+        show({ run, snapshot: run.snapshot });
+      }, () => { if (alive) window.setTimeout(() => { if (alive) void open().catch(() => {}); }, 2000); });
     };
-  }, [run]);
-  return state.run === run ? state : { run, data: null, error: "" };
-}
-
-/** 开发模式 ?part=… 没给 run 时，默认用第一个回放样例。生产里 run 一定来自地址。 */
-function useDefaultRun(run: string, needed: boolean) {
-  const [fallback, setFallback] = useState("");
-  useEffect(() => {
-    if (run || !needed || !import.meta.env.DEV) return;
-    void loadFixtureIndex().then((rows) => setFallback(rows[0]?.fixture ?? ""));
-  }, [run, needed]);
-  return run || fallback;
-}
-
-function Loading() {
-  return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4 p-6">
-      <Skeleton className="h-24" />
-      <Skeleton className="h-64" />
-    </div>
-  );
-}
-
-function Failed({ message }: { message: string }) {
-  return (
-    <div className="mx-auto max-w-xl p-6">
-      <Alert variant="destructive">
-        <AlertTitle>打不开这次核查</AlertTitle>
-        <AlertDescription>{message}</AlertDescription>
-      </Alert>
-      <Button className="mt-4" variant="outline" onClick={() => navigate({ view: "home" })}>
-        回到首页
-      </Button>
-    </div>
-  );
+    open().catch((error: Error) => show({ error: error.message }));
+    return () => { alive = false; stop(); };
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return loaded;
 }
 
 export default function App() {
   const route = useRoute();
-  const [historyOpen, setHistoryOpen] = useState(route.view === "history");
-  useEffect(() => {
-    if (route.view === "history") setHistoryOpen(true);
-  }, [route.view]);
-  const needsRun = route.view === "run" || route.view === "result" || route.view === "share";
-  const runKey = useDefaultRun(needsRun ? route.run : "", needsRun);
-  const { data, error } = useRun(needsRun ? runKey : "");
-
-  if (route.view === "share") {
-    return <TooltipProvider>{error ? <Failed message={error} /> : data ? <ShareView data={data} /> : <Loading />}</TooltipProvider>;
-  }
-
-  const title = data?.snapshot && needsRun ? displayClaim(data.snapshot.originalClaim).text : undefined;
+  const loaded = useCheck(route);
+  const [history, setHistory] = useState(false);
   return (
-    <TooltipProvider>
-      <div className="min-h-svh bg-background">
-        <SiteHeader title={title} onHistory={() => setHistoryOpen(true)} />
-        {route.view === "home" || route.view === "history" ? <Home /> : null}
-        {needsRun && error ? <Failed message={error} /> : null}
-        {needsRun && !error && !data ? <Loading /> : null}
-        {route.view === "run" && data ? (
-          <Suspense fallback={<Loading />}>
-            <RunningView key={data.runId} data={data} />
-          </Suspense>
-        ) : null}
-        {route.view === "result" && data ? (
-          <div className="mx-auto w-full max-w-3xl p-4 lg:p-6" data-gp-phase={data.snapshot?.phase}>
-            <ResultView run={data} />
-          </div>
-        ) : null}
-        <HistorySheet
-          open={historyOpen}
-          onOpenChange={(open) => {
-            setHistoryOpen(open);
-            if (!open && route.view === "history") navigate({ view: "home" });
-          }}
-        />
-      </div>
-    </TooltipProvider>
+    <>
+      <header className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
+        <a href="/" onClick={(event) => { event.preventDefault(); navigate({ view: "home" }); }} className="flex min-h-11 items-center gap-2 text-base font-semibold">
+          <img src="/mark.png" alt="" width={32} height={32} />红鲱鱼与枪
+        </a>
+        <div className="flex items-center gap-1">
+          {route.view === "home" ? null : <Button look="quiet" onClick={() => navigate({ view: "home" })}>查另一段</Button>}
+          {route.view === "share" ? null : <Button look="quiet" onClick={() => setHistory(true)}><Clock className="size-4" aria-hidden />查过的</Button>}
+        </div>
+      </header>
+      {route.view === "home" ? <Home /> : null}
+      {loaded && "error" in loaded ? (
+        <main className="mx-auto flex max-w-[720px] flex-col items-start gap-4 px-4 pt-10">
+          <Problem>{loaded.error}</Problem>
+          <Button look="primary" onClick={() => navigate({ view: "home" })}>去查一段话</Button>
+        </main>
+      ) : null}
+      {loaded && "snapshot" in loaded ? <CheckPage key={"run" in loaded ? loaded.run?.runId : route.view} {...loaded} /> : null}
+      <History open={history} onClose={() => setHistory(false)} />
+    </>
   );
 }

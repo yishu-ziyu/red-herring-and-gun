@@ -4,7 +4,7 @@
  */
 
 import crypto from "node:crypto";
-import { checksExhaustedMessage, type CheckQuotaView } from "../../../shared/quota.js";
+import type { CheckQuotaView } from "../../../shared/quota.js";
 import { headerValue, identifyGuest, writeGuestCookie } from "./guestIdentity.js";
 import { guestDailyLimit, quotaUsage, reserveQuota, unmeteredReservation, type Reservation } from "./quotaLedger.js";
 
@@ -48,7 +48,7 @@ export function reserveFreeCheck(req: any, res: any): Reservation | null {
   const usage = quotaUsage(guest, "check");
   writeGuestCookie(res, guest.id, usage.day, usage.used);
   if (!reservation) {
-    writeJson(res, 429, { error: "checks_exhausted", message: checksExhaustedMessage() });
+    writeJson(res, 429, { message: "今天的免费核查用完了，明天再来" });
     return null;
   }
   return reservation;
@@ -64,10 +64,10 @@ export async function checksQuotaHandler(req: any, res: any) {
     const guest = identifyGuest(req);
     const usage = quotaUsage(guest, "check");
     writeGuestCookie(res, guest.id, usage.day, usage.used);
-    quota = { remaining: usage.remaining, total: usage.total, used: usage.used, kind: "guest", enforced: true };
+    quota = { remaining: usage.remaining, total: usage.total, enforced: true };
   } else {
     const total = guestDailyLimit("check");
-    quota = { remaining: total, total, used: 0, kind: "guest", enforced: false };
+    quota = { remaining: total, total, enforced: false };
   }
   writeJson(res, 200, quota);
 }

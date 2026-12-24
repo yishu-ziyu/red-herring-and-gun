@@ -1,12 +1,12 @@
-import type { InvestigationSnapshotV1 } from "../../../shared/investigation/index.js";
+import type { InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import { CHECK_METHOD } from "./check/snapshot.js";
 import { createRunRecorder } from "./runRecorder.js";
 import type { RunService } from "./runService.js";
 import type { PublishedRunResult } from "./runStore.js";
-import type { CaseIntakePayload } from "./visionIntake.js";
 
 const REUSE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-export function normalizeClaimForReuse(text: string): string {
+function normalizeClaimForReuse(text: string): string {
   return text
     .trim()
     .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
@@ -15,20 +15,17 @@ export function normalizeClaimForReuse(text: string): string {
     .replace(/[\s\p{P}~`^|]/gu, "");
 }
 
-export function isTextOnlyIntake(intake: CaseIntakePayload | null): boolean {
-  return !intake || (intake.images.length === 0 && intake.links.length === 0);
-}
-
 export function findReusableResult(runs: RunService, claim: string, now = Date.now()): PublishedRunResult | null {
   const key = normalizeClaimForReuse(claim);
-  if (!key) return null;
+  // 带链接的不复用：网址没变，里面的文章可能改了。
+  if (!key || /https?:\/\//.test(claim)) return null;
   const since = now - REUSE_WINDOW_MS;
   for (const candidate of runs.listReuseCandidates(since)) {
     if (normalizeClaimForReuse(candidate.claim) !== key) continue;
     const result = runs.getResult(candidate.runId);
     const snapshot = result?.snapshot;
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
-    if (!snapshot || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
+    if (!snapshot || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
     try {
       createRunRecorder(candidate.runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
     } catch {
@@ -37,26 +34,6 @@ export function findReusableResult(runs: RunService, claim: string, now = Date.n
     return result;
   }
   return null;
-}
-
-function withoutIntakeMaterials(snapshot: InvestigationSnapshotV1): InvestigationSnapshotV1 {
-  const removed = new Set(snapshot.sources.filter((source) => source.material === "user-intake").map((source) => source.id));
-  if (!removed.size) return snapshot;
-  const keep = (id: string) => !removed.has(id);
-  return {
-    ...snapshot,
-    sources: snapshot.sources.filter((source) => keep(source.id)),
-    claims: snapshot.claims.map((claim) => ({
-      ...claim,
-      evidence: claim.evidence.filter((link) => keep(link.sourceId)),
-      gaps: claim.gaps.map((gap) => (gap.resolvedBySourceIds ? { ...gap, resolvedBySourceIds: gap.resolvedBySourceIds.filter(keep) } : gap)),
-    })),
-    conflicts: snapshot.conflicts.map((conflict) => ({
-      ...conflict,
-      sides: conflict.sides.map((side) => ({ ...side, sourceIds: side.sourceIds.filter(keep) })),
-    })),
-    ...(snapshot.conclusion ? { conclusion: { ...snapshot.conclusion, sourceIds: snapshot.conclusion.sourceIds.filter(keep) } } : {}),
-  };
 }
 
 function relocateSpans(snapshot: InvestigationSnapshotV1, claim: string): InvestigationSnapshotV1 {
@@ -96,7 +73,7 @@ export function commitReusedResult(runs: RunService, run: { runId: string; claim
     copied.set(materialId, next);
     return next;
   };
-  const base = relocateSpans(withoutIntakeMaterials(structuredClone(source.snapshot)), claim);
+  const base = relocateSpans(structuredClone(source.snapshot), claim);
   const checkedAt = base.checkedAt ?? new Date(source.createdAt).toISOString();
   const snapshot: InvestigationSnapshotV1 = {
     ...base,
@@ -109,8 +86,7 @@ export function commitReusedResult(runs: RunService, run: { runId: string; claim
   };
   runs.settle(runId, {
     outcome: "reused",
-    displayClaim: claim,
+    message: claim,
     snapshot,
-    report: structuredClone(source.report ?? {}),
   });
 }

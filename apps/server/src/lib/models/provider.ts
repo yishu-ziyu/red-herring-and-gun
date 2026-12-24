@@ -30,7 +30,7 @@ export interface ModelProvider {
   call(request: ModelRequest): Promise<ModelReply>;
 }
 
-export type ProviderFailureKind = "quota" | "auth" | "connect" | "empty" | "http";
+type ProviderFailureKind = "quota" | "auth" | "connect" | "empty" | "http";
 
 export class ProviderError extends Error {
   kind: ProviderFailureKind;

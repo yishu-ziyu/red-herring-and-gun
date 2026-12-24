@@ -5,7 +5,6 @@ import dotenv from "dotenv";
 import { createHandlers } from "./handlers.js";
 import { checksQuotaHandler } from "./lib/checkQuota.js";
 import { flushSnapshots, startSnapshotLoop } from "./lib/jsonSnapshot.js";
-import { renderShareHtmlHandler } from "./lib/shareHandlers.js";
 import { sessionSecretFromEnv } from "./lib/signedCookie.js";
 
 dotenv.config();
@@ -47,28 +46,19 @@ app.use(express.json({ limit: "10mb" }));
 const env = process.env as Record<string, string>;
 const handlers = createHandlers(env);
 
-// Health check
-app.get("/health", (req, res, next) => handlers.healthHandler(req, res, next));
-
-// API routes
-app.post(
-  "/api/agent/orchestrate-stream",
-  (req, res, next) => handlers.orchestrateStreamHandler(req, res, next)
-);
-
+app.get("/health", handlers.health);
 app.get("/api/checks/quota", (req, res, next) => checksQuotaHandler(req, res).catch(next));
 
-app.post("/api/investigations", (req, res, next) => handlers.createInvestigationHandler(req, res, next));
-app.get("/api/investigations", (req, res, next) => handlers.listInvestigationsHandler(req, res, next));
-app.get("/api/investigations/:runId/materials/:materialId", (req, res, next) => handlers.investigationMaterialHandler(req, res, next));
-app.get("/api/investigations/:runId/result", (req, res, next) => handlers.investigationResultHandler(req, res, next));
-app.delete("/api/investigations/:runId", (req, res, next) => handlers.deleteInvestigationHandler(req, res, next));
-app.get("/api/investigations/:runId/events", (req, res, next) => handlers.investigationEventsHandler(req, res, next));
-app.get("/api/investigations/:runId", (req, res, next) => handlers.getInvestigationHandler(req, res, next));
-app.post("/api/investigations/:runId/cancel", (req, res, next) => handlers.cancelInvestigationHandler(req, res, next));
-app.post("/api/investigations/:runId/shares", (req, res, next) => handlers.createShareHandler(req, res).catch(next));
-app.delete("/api/investigations/:runId/shares/:shareId", (req, res, next) => handlers.revokeShareHandler(req, res).catch(next));
-app.get("/s/:shareId", (req, res, next) => renderShareHtmlHandler(req, res).catch(next));
+app.post("/api/investigations", handlers.create);
+app.get("/api/investigations", handlers.list);
+app.get("/api/investigations/:runId", handlers.get);
+app.delete("/api/investigations/:runId", handlers.remove);
+app.get("/api/investigations/:runId/events", handlers.events);
+app.post("/api/investigations/:runId/cancel", handlers.cancel);
+app.post("/api/investigations/:runId/shares", handlers.createShare);
+app.delete("/api/investigations/:runId/shares/:shareId", handlers.revokeShare);
+app.get("/api/shares/:shareId", handlers.readShare);
+app.get("/s/:shareId", handlers.sharePage);
 
 app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   console.error("[http] request failed", error);

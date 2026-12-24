@@ -26,7 +26,6 @@ const InvestigationCheckabilitySchema = Type.Union([
   Type.Literal("not-applicable"),
   Type.Literal("trace-only"),
 ]);
-export type InvestigationCheckability = Static<typeof InvestigationCheckabilitySchema>;
 
 const InvestigationProgressSchema = Type.Union([
   Type.Literal("pending"),
@@ -34,7 +33,6 @@ const InvestigationProgressSchema = Type.Union([
   Type.Literal("complete"),
   Type.Literal("interrupted"),
 ]);
-export type InvestigationProgress = Static<typeof InvestigationProgressSchema>;
 
 const InvestigationJudgmentSchema = Type.Union([
   Type.Literal("supported"),
@@ -44,7 +42,6 @@ const InvestigationJudgmentSchema = Type.Union([
   Type.Literal("unresolved"),
   Type.Literal("not-applicable"),
 ]);
-export type InvestigationJudgment = Static<typeof InvestigationJudgmentSchema>;
 
 /** 9 个判断标签（domain/labels）。改版前的快照没有这个字段，显示时由 judgment 推出。 */
 const InvestigationLabelSchema = Type.Union([
@@ -150,7 +147,6 @@ const InvestigationEvidenceLinkSchema = Type.Object(
   },
   closed,
 );
-export type InvestigationEvidenceLink = Static<typeof InvestigationEvidenceLinkSchema>;
 
 const InvestigationGapSchema = Type.Object(
   {
@@ -164,7 +160,6 @@ const InvestigationGapSchema = Type.Object(
   },
   closed,
 );
-export type InvestigationGap = Static<typeof InvestigationGapSchema>;
 
 const InvestigationSpanSchema = Type.Object(
   {
@@ -221,7 +216,6 @@ const InvestigationConflictSchema = Type.Object(
   },
   closed,
 );
-export type InvestigationConflict = Static<typeof InvestigationConflictSchema>;
 
 const InvestigationConclusionSchema = Type.Object(
   {
@@ -235,6 +229,10 @@ const InvestigationConclusionSchema = Type.Object(
     reason: Type.Optional(Type.String()),
     /** 判断句之后的解释文本；为空则不输出该字段（前端不渲染解释层）。 */
     rationale: Type.Optional(Type.String()),
+    /** 这段话在哪一步把人带偏；属实或查不清时没有。 */
+    twist: Type.Optional(Type.String()),
+    /** 看完能做的一步；材料里有依据才有。 */
+    advice: Type.Optional(Type.String()),
     boundaries: Type.Array(Type.String()),
     claimIds: Type.Array(Type.String()),
     sourceIds: Type.Array(Type.String()),
@@ -254,8 +252,20 @@ const InvestigationSnapshotSchema = Type.Object(
   {
     schemaVersion: Type.Literal(1),
     originalClaim: Type.String(),
+    /** 核查方法的版本；换了判断规则就加一，旧方法的结果不再拿来直接作答。 */
+    method: Type.Optional(Type.Integer({ minimum: 1 })),
     phase: InvestigationPhaseSchema,
-    interruptionReason: Type.Optional(Type.Literal("cancelled")),
+    /** 没查完的原因；老快照只有 cancelled 或不写。 */
+    interruptionReason: Type.Optional(Type.Union([
+      Type.Literal("cancelled"),
+      Type.Literal("timed-out"),
+      Type.Literal("search-unavailable"),
+      Type.Literal("model-unavailable"),
+      Type.Literal("material-unreadable"),
+      Type.Literal("restarted"),
+    ])),
+    /** 用户给的材料有一部分没读出来，核查照常继续。 */
+    notice: Type.Optional(Type.String()),
     claims: Type.Array(InvestigationClaimSchema),
     sources: Type.Array(InvestigationSourceSchema),
     conflicts: Type.Array(InvestigationConflictSchema),
@@ -274,6 +284,7 @@ const InvestigationSnapshotSchema = Type.Object(
 );
 export type InvestigationSnapshot = Static<typeof InvestigationSnapshotSchema>;
 export type InvestigationSnapshotV1 = InvestigationSnapshot;
+export type InterruptionReason = NonNullable<InvestigationSnapshot["interruptionReason"]>;
 
 function errorLines(input: unknown): string {
   return (
@@ -289,9 +300,4 @@ export function validateInvestigationSnapshot(input: unknown): InvestigationSnap
     return input as InvestigationSnapshotV1;
   }
   throw new Error(errorLines(input));
-}
-
-/** 只判断不抛错。 */
-export function isInvestigationSnapshot(input: unknown): input is InvestigationSnapshotV1 {
-  return Value.Check(InvestigationSnapshotSchema, input);
 }
