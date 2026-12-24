@@ -100,6 +100,7 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
   const verdicts = points.map((point) => judgePoint(point, drafted.get(point.id), pages));
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
+  const failed = verdicts.filter((v) => v.point.main && v.label === "unresolved" && (draftedLabel(v) ?? "unresolved") !== "unresolved");
   // 退回查不清时，模型写的那几句话也跟着作废。
   const keepWords = label !== "unresolved" || draft.label === "unresolved";
   const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
@@ -109,7 +110,8 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
     twist: hasTwist ? draft.twist.trim() : "",
     advice: keepWords ? draft.advice.trim() : "",
     points: verdicts,
-    quotesFailed: verdicts.some((v) => v.point.main && v.label === "unresolved" && (draftedLabel(v) ?? "unresolved") !== "unresolved"),
+    quotesFailed: failed.length > 0,
+    lostQuotes: failed.flatMap((v) => (drafted.get(v.point.id)?.evidence ?? []).map((e) => e.quote).filter((quote) => quote && !v.evidence.some((e) => e.quote === quote))),
     nextQueries: draft.next_queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
   };
 }
@@ -121,7 +123,7 @@ export function verdictWithoutSearch(points: Point[]): Verdict {
   return {
     label: opinion ? "opinion" : "uncheckable",
     answer: opinion ? "这句话在表达看法，没有能查的事实，信不信由你自己判断。" : "这件事没有公开记录，网上查不出真假。",
-    twist: "", nextQueries: [], quotesFailed: false, points: verdicts,
+    twist: "", nextQueries: [], quotesFailed: false, lostQuotes: [], points: verdicts,
     advice: opinion ? "" : "想确认，直接问当事人或管这件事的部门。",
   };
 }

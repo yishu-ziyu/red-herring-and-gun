@@ -4,9 +4,9 @@ import { ImagePlus, X } from "lucide-react";
 import { loadQuota, loadSamples, startCheck, type Quota, type Sample } from "@/lib/api";
 import { dayOf, messageOf, TONE_TEXT, verdictOf } from "@/lib/present";
 import { hrefOf, navigate } from "@/lib/route";
+import { MAX_IMAGES } from "@shared/limits";
 import { Button, cx, Problem } from "./ui";
 
-const MAX_IMAGES = 4;
 /** 服务器一次收 10MB；图片转成文本会变大三分之一。 */
 const MAX_BYTES = 7 * 1024 * 1024;
 

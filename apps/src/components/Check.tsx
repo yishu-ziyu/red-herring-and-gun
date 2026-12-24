@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check as Tick, Copy, Link2, RotateCcw } from "lucide-react";
 import { createShare, isOver, startCheck, stopCheck, type Run, type Snapshot } from "@/lib/api";
-import { dayOf, messageOf, pointsOf, replyText, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
+import { dayOf, messageOf, openedPages, pointsOf, replyText, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { navigate } from "@/lib/route";
 import { Message } from "./Message";
 import { PageList } from "./Pages";
@@ -26,7 +26,7 @@ export function CheckPage({ snapshot, run }: { snapshot: Snapshot; run?: Run }) 
 
 function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run: Run }) {
   const [error, setError] = useState("");
-  const read = snapshot.sources.filter((source) => source.material !== "user-intake");
+  const read = openedPages(snapshot);
   const seconds = useSeconds(run.createdAt);
   const now =
     run.status === "cancelling" ? "正在停"
@@ -67,7 +67,7 @@ function useSeconds(since: number) {
 function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run?: Run }) {
   const { label, headline, under, tone, answer, twist, advice } = verdictOf(snapshot)!;
   const alone = points.length === 1;
-  const read = snapshot.sources.filter((source) => source.material !== "user-intake");
+  const read = openedPages(snapshot);
   const used = new Set(points.flatMap((point) => point.quotes.filter((quote) => quote.role !== "background").map((quote) => quote.source.id)));
   const day = dayOf(snapshot.reusedFrom?.checkedAt ?? snapshot.checkedAt ?? run?.createdAt);
   return (
@@ -166,7 +166,7 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
 
 function Stopped({ snapshot, text }: { snapshot: Snapshot; text: string }) {
   const why = WHY_STOPPED[snapshot.interruptionReason ?? "restarted"];
-  const read = snapshot.sources.filter((source) => source.material !== "user-intake");
+  const read = openedPages(snapshot);
   return (
     <section data-stopped>
       <h1 className="font-serif text-lg font-semibold">{why.title}</h1>

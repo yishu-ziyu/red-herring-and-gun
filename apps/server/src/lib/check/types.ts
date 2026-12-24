@@ -6,7 +6,8 @@ export type PointKind = "fact" | "forecast" | "opinion" | "private";
 /** 一段话里读者会单独相信或不信的一点。quote 是原话里连续的一段字。 */
 export type Point = { id: string; quote: string; claim: string; kind: PointKind; main: boolean };
 
-export type Understanding = { points: Point[]; queries: string[] };
+/** notice：有说法没查到时，页面上要写明的那句话。 */
+export type Understanding = { points: Point[]; queries: string[]; notice?: string };
 
 /** 打开读过的一页。text 是正文全文，passage 是给模型看的相关段落。 */
 export type Page = {
@@ -38,4 +39,6 @@ export type Verdict = {
   nextQueries: string[];
   /** 模型下了判断，但抄来的原句在网页里找不到，被退回查不清。 */
   quotesFailed: boolean;
+  /** 找不到的那几句，重抄时告诉模型。 */
+  lostQuotes: string[];
 };

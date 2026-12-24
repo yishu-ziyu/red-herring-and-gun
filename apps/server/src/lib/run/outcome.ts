@@ -21,7 +21,7 @@ export const RUN_FINAL_STATUS: Record<RunOutcome, "completed" | "cancelled" | "i
   "server-error": "interrupted",
 };
 
-/** 一次执行交给 RunService.settle 的全部材料。 */
+/** 一次执行交给 RunService.end 的全部材料。 */
 export type RunEnding = {
   outcome: RunOutcome;
   /** 页面上显示的原话；没有任何快照时中断帧用它。 */

@@ -1,6 +1,79 @@
-/**
- * anthropicParse.ts — Anthropic 兼容响应/SSE 文本提取 + JSON 块抽取。
- */
+/** MiniMax 和阶跃的套餐接口都用这种消息格式（最早是 Anthropic 定的）。真正调 Claude 的是 anthropic.ts。 */
+import { emptyReplyError, fetchModel, providerHttpError } from "./provider.js";
+
+export async function callMessages({
+  label,
+  url,
+  headers,
+  model,
+  system,
+  user,
+  maxTokens,
+  extraBody = {},
+  stream = false,
+  signal,
+}: {
+  label: string;
+  url: string;
+  headers: Record<string, string>;
+  model: string;
+  system: string;
+  user: string;
+  maxTokens: number;
+  extraBody?: Record<string, unknown>;
+  stream?: boolean;
+  signal?: AbortSignal;
+}): Promise<{ text: string }> {
+  const response = await fetchModel(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", ...headers },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: user }],
+      ...extraBody,
+      ...(stream ? { stream: true } : {}),
+    }),
+    signal,
+  });
+  if (!response.ok) throw providerHttpError(label, (await response.text()).slice(0, 500));
+
+  let text: string;
+  let reasoning: string;
+  let ending: string;
+  if (stream && response.body) {
+    const streamed = await readStream(response.body);
+    text = streamed.text;
+    reasoning = streamed.thinking;
+    ending = `stop_reason=${streamed.stopReason ?? (streamed.sawMessageStop ? "none" : "stream-ended-early")}, output_tokens=${streamed.outputTokens ?? "?"}`;
+  } else {
+    const raw = await response.text();
+    text = textOf(raw);
+    reasoning = thinkingOf(raw);
+    ending = describeMessage(raw);
+  }
+  text = text.trim();
+  if (!text) {
+    throw emptyReplyError(label, `。${ending}, max_tokens=${maxTokens}, content_types=${reasoning ? "thinking" : "none"}`);
+  }
+  return { text };
+}
+
+function describeMessage(raw: string): string {
+  let data: {
+    content?: Array<{ type?: string }>;
+    stop_reason?: string;
+    usage?: { output_tokens?: number };
+  } | null = null;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    data = null;
+  }
+  const blocks = Array.isArray(data?.content) ? data.content : [];
+  return `content_blocks=${blocks.map((b) => b.type).join(",") || "empty"}, stop_reason=${data?.stop_reason ?? "?"}, output_tokens=${data?.usage?.output_tokens ?? "?"}`;
+}
 
 /**
  * 从 Anthropic 兼容响应中提取 text。
@@ -10,14 +83,14 @@
  *
  * 任意 JSON 解析失败均静默返回 ""，避免单条坏事件中断整次提取。
  */
-export function extractAnthropicText(raw: string): string {
+function textOf(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
 
   if (trimmed.startsWith("{")) {
     try {
       const data = JSON.parse(trimmed);
-      return extractAnthropicContent(data);
+      return textOfContent(data);
     } catch {
       return "";
     }
@@ -45,7 +118,7 @@ export function extractAnthropicText(raw: string): string {
 }
 
 /** 从 Anthropic 完整响应对象中拼接 content[*].text。保持纯净，避免 thinking 污染 JSON 解析。 */
-function extractAnthropicContent(data: unknown): string {
+function textOfContent(data: unknown): string {
   if (!data || typeof data !== "object") return "";
   const content = (data as { content?: unknown }).content;
   if (typeof content === "string") return content;
@@ -60,7 +133,7 @@ function extractAnthropicContent(data: unknown): string {
 }
 
 /** 从 Anthropic 兼容响应中提取思考文本（MiniMax-M3 的 content[*].thinking）。无则返回空串。 */
-export function extractAnthropicThinking(raw: string): string {
+function thinkingOf(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "";
   if (trimmed.startsWith("{")) {
@@ -83,24 +156,7 @@ export function extractAnthropicThinking(raw: string): string {
   return "";
 }
 
-/**
- * 从 LLM 输出中抽取第一个 `{...}` 块；容忍 ```json ``` 包裹。
- * 找不到匹配时返回 trimmed 原文。
- */
-export function extractJsonObject(text: string): string {
-  const trimmed = text
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/i, "")
-    .trim();
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start === -1 || end === -1 || end < start) return trimmed;
-  return trimmed.slice(start, end + 1);
-}
-
-export async function readAnthropicSse(
+async function readStream(
   body: ReadableStream<Uint8Array>
 ): Promise<{ text: string; thinking: string; stopReason?: string; outputTokens?: number; sawMessageStop: boolean }> {
   const reader = body.getReader();
@@ -174,8 +230,8 @@ export async function readAnthropicSse(
   }
   const rawTail = (buffer + decoder.decode()).trim();
   if (!text && !thinking && rawTail) {
-    text = extractAnthropicText(rawTail);
-    thinking = extractAnthropicThinking(rawTail);
+    text = textOf(rawTail);
+    thinking = thinkingOf(rawTail);
   }
   return { text, thinking, stopReason, outputTokens, sawMessageStop };
 }

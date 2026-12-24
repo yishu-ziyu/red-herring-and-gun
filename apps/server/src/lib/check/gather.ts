@@ -7,9 +7,8 @@ import { readPageText } from "../sourceContent.js";
 import { relevantPassage } from "./passage.js";
 import type { Page } from "./types.js";
 
-const MAX_PAGES = 10;
-/** 读到这么多页后，剩下的慢网页只再等一小会儿。 */
-const ENOUGH_PAGES = 6;
+/** 最多开几页；读到 enough 页后，剩下的慢网页只再等一小会儿。要查的点多，就多读几页。 */
+const pageLimits = (points: number) => (points > 4 ? { most: 16, enough: 10 } : { most: 10, enough: 6 });
 const STRAGGLER_MS = 1_500;
 const MAX_PER_SITE = 2;
 
@@ -80,8 +79,9 @@ export async function gather(
   ctx: ExecutionBudget & { env: Env },
   onPage: (page: Page) => void,
 ): Promise<Page[]> {
+  const limits = pageLimits(focus.length);
   const have = new Set(known.map((page) => page.url));
-  const targets = rank(await searchAll(queries, ctx)).filter((hit) => !have.has(hit.url)).slice(0, MAX_PAGES);
+  const targets = rank(await searchAll(queries, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
   const signal = ctx.signal ?? new AbortController().signal;
   const pages: Page[] = [];
   let open = true;
@@ -104,7 +104,7 @@ export async function gather(
     };
     pages.push(page);
     onPage(page);
-    if (pages.length >= ENOUGH_PAGES) enough();
+    if (pages.length >= limits.enough) enough();
   });
   const all = Promise.all(reads);
   await Promise.race([all, readEnough.then(() => new Promise((resolve) => setTimeout(resolve, STRAGGLER_MS)))]);

@@ -4,13 +4,10 @@ import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./sqliteStore.js";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
+import { isOver, type RunStatus } from "../../../shared/run.js";
 
-const RUN_STATUSES = ["accepted", "extracting", "investigating", "judging", "completed", "cancelling", "cancelled", "interrupted"] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
 /** follow-up 只在旧记录里出现。 */
 type RunKind = "initial" | "follow-up" | "recheck";
-const TERMINAL: ReadonlySet<RunStatus> = new Set(["completed", "interrupted", "cancelled"]);
-export function isTerminalStatus(status: RunStatus): boolean { return TERMINAL.has(status); }
 
 export type RunRecord = {
   runId: string;
@@ -27,6 +24,7 @@ export type RunRecord = {
   createdAt: number;
   updatedAt: number;
 };
+/** claim 是用户贴的整段话。库里已经这么存了，不能改名。 */
 type StoredRunInput = { claim: string; intake: { images: Array<{ dataUrl: string }> } | null };
 type DurableRunEvent = Record<string, unknown> & { runId: string; eventSeq: number; timestamp: number };
 export type PublishedRunResult = {
@@ -108,7 +106,7 @@ function createRunStore(db: DatabaseSync) {
   function commitInside(runId: string, input: CommitRunInput, now: number): { run: RunRecord; events: DurableRunEvent[]; result?: PublishedRunResult } {
     const current = read(runId);
     if (!current) throw new Error(`run not found: ${runId}`);
-    if (isTerminalStatus(current.status)) return { run: current, events: [] };
+    if (isOver(current.status)) return { run: current, events: [] };
     const status = input.status ?? current.status;
     if (current.status === "cancelling" && (
       !["cancelling", "cancelled", "interrupted"].includes(status) ||
@@ -210,8 +208,8 @@ function createRunStore(db: DatabaseSync) {
       const row = db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1`).get(runId) as ResultRow | undefined;
       return row ? toResult(row) : null;
     },
-    listReuseCandidates(sinceMs: number, limit = 500): Array<{ runId: string; claim: string }> {
-      return db.prepare(`SELECT r.runId AS runId, json_extract(i.payload, '$.claim') AS claim
+    listReuseCandidates(sinceMs: number, limit = 500): Array<{ runId: string; message: string }> {
+      return db.prepare(`SELECT r.runId AS runId, json_extract(i.payload, '$.claim') AS message
         FROM runs r JOIN run_inputs i ON i.runId = r.runId
         WHERE r.status = 'completed' AND r.kind IN ('initial', 'recheck')
           AND COALESCE(json_array_length(i.payload, '$.intake.images'), 0) = 0
@@ -220,7 +218,7 @@ function createRunStore(db: DatabaseSync) {
           AND EXISTS (SELECT 1 FROM run_results rr WHERE rr.runId = r.runId AND rr.kind = 'final' AND rr.createdAt >= ?)
         ORDER BY r.updatedAt DESC, r.runId DESC LIMIT ?`)
         .all(sinceMs, limit)
-        .filter((row): row is { runId: string; claim: string } => typeof row.claim === "string");
+        .filter((row): row is { runId: string; message: string } => typeof row.message === "string");
     },
     listByOwner(ownerHash: string, limit = 50): RunRecord[] {
       const boundedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
@@ -230,7 +228,7 @@ function createRunStore(db: DatabaseSync) {
     deleteOwned(runId: string, ownerHash: string): boolean {
       return transaction(() => {
         const current = read(runId);
-        if (!current || current.ownerHash !== ownerHash || !isTerminalStatus(current.status)) return false;
+        if (!current || current.ownerHash !== ownerHash || !isOver(current.status)) return false;
         db.prepare(`UPDATE shares SET revokedAt = COALESCE(revokedAt, ?), projection = '{}'
           WHERE runId = ? OR resultId IN (SELECT resultId FROM run_results WHERE runId = ?)`)
           .run(Date.now(), runId, runId);

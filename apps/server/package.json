@@ -1,7 +1,7 @@
 {
   "name": "red-herring-api",
   "version": "1.0.0",
-  "description": "Red Herring and Gun — Multi-Agent API Server",
+  "description": "红鲱鱼与枪后端：收一段话，搜索、读网页、对着原文判断",
   "type": "module",
   "overrides": {
     "proxy-addr": "^2.0.8"

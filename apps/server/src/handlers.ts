@@ -1,19 +1,19 @@
 /** HTTP 层：认人、校验请求、把运行事件发成 SSE。产品规则在 lib/。 */
 import type { NextFunction, Request, Response } from "express";
 import { reserveFreeCheck } from "./lib/checkQuota.js";
-import { commitReusedResult, findReusableResult } from "./lib/claimReuse.js";
+import { commitReusedResult, findReusableResult } from "./lib/reuse.js";
 import { ensureGuest, guestFromRequest } from "./lib/guestIdentity.js";
 import { runInvestigation, type InvestigationRunDeps } from "./lib/run/investigation.js";
 import { createRunService, hashRunInput } from "./lib/runService.js";
-import { isTerminalStatus, openRunStore, type RunRecord } from "./lib/runStore.js";
+import { openRunStore, type RunRecord } from "./lib/runStore.js";
 import { createShareHandlers } from "./lib/shareHandlers.js";
 import { toPublicStreamEvent } from "./http/publicStream.js";
 import { createSseWriter } from "./http/sseChannel.js";
 import { doNotFollow } from "../../shared/investigation/harm.js";
+import { MAX_IMAGES, MAX_MESSAGE_CHARS } from "../../shared/limits.js";
+import { isOver, type HistoryRow, type RunView } from "../../shared/run.js";
 
 const TOTAL_TIMEOUT_MS_DEFAULT = 240_000;
-const MAX_CLAIM_CHARS = 8_000;
-const MAX_IMAGES = 4;
 const EVENT_PAGE = 128;
 
 function sendJson(res: Response, status: number, body: unknown) {
@@ -67,17 +67,17 @@ export function createHandlers(env: Record<string, string>) {
     const run = ownedRun(req, res);
     if (!run) return;
     // 刚建好、还没有第一份快照时，先把原话显示出来。
-    const snapshot = run.snapshot ?? { schemaVersion: 1, originalClaim: runs.getInput(run.runId)?.claim ?? "", phase: "received", claims: [], sources: [] };
-    sendJson(res, 200, { runId: run.runId, status: run.status, createdAt: run.createdAt, lastEventSeq: run.lastEventSeq, snapshot });
+    const snapshot = run.snapshot ?? { schemaVersion: 1 as const, originalClaim: runs.getInput(run.runId)?.claim ?? "", phase: "received" as const, claims: [], sources: [] };
+    sendJson(res, 200, { runId: run.runId, status: run.status, createdAt: run.createdAt, lastEventSeq: run.lastEventSeq, snapshot } satisfies RunView);
   });
 
   const list = guarded((req, res) => {
     const ownerHash = guestFromRequest(req)?.ownerHash;
-    sendJson(res, 200, { investigations: ownerHash ? runs.listByOwner(ownerHash).map((run) => ({
+    sendJson(res, 200, { investigations: ownerHash ? runs.listByOwner(ownerHash).map((run): HistoryRow => ({
       runId: run.runId, status: run.status, createdAt: run.createdAt,
       claim: run.snapshot?.originalClaim ?? runs.getInput(run.runId)?.claim ?? "",
       label: run.snapshot?.conclusion?.label ?? null,
-      harmful: run.snapshot ? doNotFollow(run.snapshot) !== null : false,
+      warning: (run.snapshot && doNotFollow(run.snapshot)?.headline) ?? "",
     })) : [] });
   });
 
@@ -91,7 +91,7 @@ export function createHandlers(env: Record<string, string>) {
   const remove = guarded((req, res) => {
     const run = ownedRun(req, res);
     if (!run) return;
-    if (!isTerminalStatus(run.status)) return sendJson(res, 409, { message: "还在查，先停止再删除" });
+    if (!isOver(run.status)) return sendJson(res, 409, { message: "还在查，先停止再删除" });
     if (!runs.deleteOwned(run.runId, run.ownerHash!)) return sendJson(res, 409, { message: "这条记录暂时删不掉" });
     sendJson(res, 200, { deleted: true });
   });
@@ -129,7 +129,7 @@ export function createHandlers(env: Record<string, string>) {
       }
       // No await between the catch-up check and live mode: no event can fall between them.
       replaying = false;
-      if (!writer.closed && isTerminalStatus(runs.get(run.runId)?.status ?? run.status)) writer.finish();
+      if (!writer.closed && isOver(runs.get(run.runId)?.status ?? run.status)) writer.finish();
     } catch (error) {
       writer.close();
       throw error;
@@ -138,16 +138,17 @@ export function createHandlers(env: Record<string, string>) {
 
   const create = guarded((req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const claim = typeof body.claim === "string" ? body.claim.trim() : "";
+    // 请求体里叫 claim（不能改名，页面和老请求都这么发）；进来以后一律叫 message，claim 只指其中一点。
+    const message = typeof body.claim === "string" ? body.claim.trim() : "";
     const images = imagesOf(body.images);
-    if (!claim && !images.length) return sendJson(res, 400, { message: "先贴一段话或一张图" });
-    if (claim.length > MAX_CLAIM_CHARS) return sendJson(res, 400, { message: `太长了，一次最多 ${MAX_CLAIM_CHARS} 字。挑最想查的那一段贴进来。` });
+    if (!message && !images.length) return sendJson(res, 400, { message: "先贴一段话或一张图" });
+    if (message.length > MAX_MESSAGE_CHARS) return sendJson(res, 400, { message: `太长了，一次最多 ${MAX_MESSAGE_CHARS} 字。挑最想查的那一段贴进来。` });
     const clientRequestId = typeof body.clientRequestId === "string" ? body.clientRequestId.trim() : "";
     if (!clientRequestId || clientRequestId.length > 120) return sendJson(res, 400, { message: "请求缺少编号，刷新页面再试" });
     const fresh = body.fresh === true;
 
     const ownerHash = ensureGuest(req, res).ownerHash;
-    const inputHash = hashRunInput(claim, { images, fresh });
+    const inputHash = hashRunInput(message, { images, fresh });
     // 断线重试同一个请求：接回原来那次，不重复扣次数。
     const existing = runs.findExisting(ownerHash, clientRequestId);
     if (existing) {
@@ -158,22 +159,22 @@ export function createHandlers(env: Record<string, string>) {
     if (!reservation) return;
     const started = runs.start({
       ownerHash, clientRequestId, inputHash, kind: fresh ? "recheck" : "initial", reservation,
-      input: { claim, intake: { images: images.map((dataUrl) => ({ dataUrl })) } },
+      input: { claim: message, intake: { images: images.map((dataUrl) => ({ dataUrl })) } },
     });
     if (started.kind === "conflict") return sendJson(res, 409, { message: "同一个请求编号对应了不同的内容，刷新页面再试" });
     const { runId } = started.run;
-    if (started.kind === "created" && !(!fresh && !images.length && answerFromEarlier(runId, claim))) {
-      setImmediate(() => { void runInvestigation(deps, { runId, claim, images }); });
+    if (started.kind === "created" && !(!fresh && !images.length && answerFromEarlier(runId, message))) {
+      setImmediate(() => { void runInvestigation(deps, { runId, message, images }); });
     }
     sendJson(res, 202, { runId });
   });
 
   /** 同一段话 30 天内查过：直接给那次的结果，页面上写明是哪天查的。 */
-  function answerFromEarlier(runId: string, claim: string): boolean {
+  function answerFromEarlier(runId: string, message: string): boolean {
     try {
-      const earlier = findReusableResult(runs, claim);
+      const earlier = findReusableResult(runs, message);
       if (!earlier) return false;
-      commitReusedResult(runs, { runId, claim }, earlier);
+      commitReusedResult(runs, { runId, message }, earlier);
       return true;
     } catch (error) {
       console.error(`[investigations] reusing an earlier result failed, checking afresh runId=${runId}`, error);

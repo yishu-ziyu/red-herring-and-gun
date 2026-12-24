@@ -3,8 +3,9 @@ import { callJson } from "../providerRouter.js";
 import type { ExecutionBudget } from "../executionBudget.js";
 import type { Point, PointKind, Understanding } from "./types.js";
 
-const MAX_POINTS = 4;
-const MAX_QUERIES = 8;
+/** 长文说的事多，多查几点。查不完的，页面上写明只查了几点。 */
+const limitsFor = (message: string) => (message.length > 1_000 ? { points: 8, queries: 12 } : { points: 4, queries: 8 });
+type Limits = ReturnType<typeof limitsFor>;
 
 const schema = {
   type: "object",
@@ -22,14 +23,16 @@ const schema = {
         required: ["quote", "claim", "kind", "main"],
       },
     },
+    more: { type: "boolean" },
     queries: { type: "array", items: { type: "string" } },
   },
   required: ["points", "queries"],
 };
 
-const system = `有人收到一段话，想知道能不能信。你先不判断真假，只找出要查的点，再写搜索词。
+/** 改这里的规则，要给 snapshot.ts 的 CHECK_METHOD 加一。 */
+const systemFor = (limits: Limits) => `有人收到一段话，想知道能不能信。你先不判断真假，只找出要查的点，再写搜索词。
 
-points：这段话里，读者会分别相信或不信的点，1 到 ${MAX_POINTS} 个。
+points：这段话里，读者会分别相信或不信的点，1 到 ${limits.points} 个。
 - 一个意思只算一点，不拆成碎片。只有原话确实说了几件能各自成立的事，才分开。
 - “千万别买”“转给家人”这类劝告不单列。但叫人用偏方、停药、不打针、不去医院、转钱、填账号这类做法一定要查：算 fact，claim 写成“这么做有用”或“这么做没事”。同一件事的理由和做法合成一点。
 - quote：从原话里逐字抄一段连续的字，能让人一眼看出说的是哪儿。
@@ -37,13 +40,16 @@ points：这段话里，读者会分别相信或不信的点，1 到 ${MAX_POINT
 - kind：fact 是能查的事实；forecast 是还没发生的事；opinion 是评价、猜别人的动机，没有真假；private 是没有公开记录、外人查不到的事（没写明是哪里、是谁的身边事也算）。
 - main：这段话最想让人相信的点填 true，并列的几件事都填 true。
 
-queries：3 到 ${MAX_QUERIES} 条搜索词，合起来要覆盖每个 fact 点。像人在搜索框里打的那样短，不带预设答案。
+more：除了列出来的，还有别的能查、读者会信的说法没列进来，填 true；都列了就填 false。挑的时候，先挑信了会出事的，再挑这段话最想让人信的。
+
+queries：3 到 ${limits.queries} 条搜索词，合起来要覆盖每个 fact 点。像人在搜索框里打的那样短，不带预设答案。
 - 至少一条去找能拍板的一方：发布规定的机构、法规原文、做研究的机构。
 - 至少一条去找有没有人已经核实过。
 - 说的是具体事件时，写上地点、时间。
 - 没有 fact 或 forecast 点就给空数组。`;
 
-function locateQuote(message: string, quote: string): string {
+/** 抄来的话在原话里的那一段。不管标点，因为模型常漏标点；网页引文要一字不差，用 shared/investigation/quote。 */
+function findInMessage(message: string, quote: string): string {
   const q = quote.trim();
   if (q && message.includes(q)) return q;
   const squash = (s: string) => s.replace(/[\s\p{P}]/gu, "");
@@ -60,25 +66,31 @@ function locateQuote(message: string, quote: string): string {
 /** 模型没跑通时：整段当成一点去搜，查证照常继续。 */
 export function wholeMessageAsPoint(message: string): Understanding {
   const text = message.replace(/\s+/g, " ").trim();
-  return { points: [{ id: "p1", quote: message.trim(), claim: text.slice(0, 200), kind: "fact", main: true }], queries: [text.slice(0, 60)] };
+  return { points: [{ id: "p1", quote: message.trim(), claim: text.slice(0, 200), kind: "fact", main: true }], queries: [text.slice(0, 60)], ...(text.length > 200 ? { notice: "没能把这段话拆开，只按开头 200 字去查。" } : {}) };
 }
 
+type Reply = { points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean }>; more?: boolean; queries: string[] };
+
 export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Understanding> {
-  const { output } = await callJson({
-    agentId: "understand", system, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 6000,
-    user: `今天是 ${today}。\n\n原话：\n${message.slice(0, 4000)}`,
+  const limits = limitsFor(message);
+  const output = await callJson<Reply>({
+    step: "understand", system: systemFor(limits), schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 6000,
+    user: `今天是 ${today}。\n\n原话：\n${message}`,
   });
   const seen = new Set<string>();
   const points: Point[] = [];
-  for (const raw of output.points as Array<{ quote: string; claim: string; kind: PointKind; main: boolean }>) {
+  for (const raw of output.points) {
     const claim = raw.claim.trim();
-    if (!claim || seen.has(claim) || points.length >= MAX_POINTS) continue;
+    if (!claim || seen.has(claim) || points.length >= limits.points) continue;
     seen.add(claim);
-    points.push({ id: `p${points.length + 1}`, quote: locateQuote(message, raw.quote), claim, kind: raw.kind, main: raw.main });
+    points.push({ id: `p${points.length + 1}`, quote: findInMessage(message, raw.quote), claim, kind: raw.kind, main: raw.main });
   }
   if (!points.length) return wholeMessageAsPoint(message);
   if (!points.some((p) => p.main)) points[0]!.main = true;
-  const queries = [...new Set((output.queries as string[]).map((q) => q.trim()).filter(Boolean))].slice(0, MAX_QUERIES);
-  if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { points, queries: [] };
-  return { points, queries: queries.length ? queries : points.map((p) => p.claim.slice(0, 60)) };
+  const queries = [...new Set(output.queries.map((q) => q.trim()).filter(Boolean))].slice(0, limits.queries);
+  // 没到上限却说还有没列的，多半是它觉得不用查的客套话。
+  const leftOut = points.length >= limits.points && (output.more === true || output.points.length > limits.points);
+  const notice = leftOut ? { notice: `说法比较多，只查了最要紧的 ${points.length} 点，别的还没有查。` } : {};
+  if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { points, queries: [], ...notice };
+  return { points, queries: queries.length ? queries : points.map((p) => p.claim.slice(0, 60)), ...notice };
 }

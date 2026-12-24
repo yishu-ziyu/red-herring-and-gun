@@ -5,7 +5,7 @@
  */
 import type { InterruptionReason, InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
 import { SearchUnavailableError } from "../check/gather.js";
-import { readMaterial, UnreadableMaterialError } from "../check/intake.js";
+import { readInput, UnreadableMaterialError } from "../check/readInput.js";
 import { runCheck } from "../check/runCheck.js";
 import { ExecutionTimeoutError, withExecutionBudget } from "../executionBudget.js";
 import { createRunRecorder } from "../runRecorder.js";
@@ -20,7 +20,7 @@ export type InvestigationRunDeps = {
 };
 
 /** 已通过校验、已建好 run 的一次调查请求。images 是 data URL。 */
-type InvestigationRequest = { runId: string; claim: string; images: string[] };
+type InvestigationRequest = { runId: string; message: string; images: string[] };
 
 /** 执行并落终态；从不抛出，任何意外都按服务端失败收尾。 */
 export async function runInvestigation(deps: InvestigationRunDeps, request: InvestigationRequest): Promise<void> {
@@ -28,10 +28,10 @@ export async function runInvestigation(deps: InvestigationRunDeps, request: Inve
   const { runId } = request;
   const ending = await execute(deps, request);
   try {
-    runs.settle(runId, ending);
+    runs.end(runId, ending);
   } catch (error) {
     console.error(`[run] result could not be published runId=${runId}`, error);
-    try { runs.settle(runId, { outcome: "server-error", message: ending.message, snapshot: ending.snapshot }); }
+    try { runs.end(runId, { outcome: "server-error", message: ending.message, snapshot: ending.snapshot }); }
     catch (storageError) { console.error(`[run] failure could not be persisted runId=${runId}`, storageError); }
   }
 }
@@ -43,19 +43,20 @@ function reasonOf(error: unknown): InterruptionReason {
   return "model-unavailable";
 }
 
-async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, { runId, claim, images }: InvestigationRequest): Promise<RunEnding> {
-  const cancelled = runs.signalFor(runId);
+async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, request: InvestigationRequest): Promise<RunEnding> {
   const deadlineMs = Date.now() + totalTimeoutMs;
-  let message = claim;
+  const { runId, images } = request;
+  let { message } = request;
+  const cancelled = runs.signalFor(runId);
   try {
     const recorder = createRunRecorder(runId);
-    recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim }) });
-    runs.advance(runId, "extracting");
+    recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim: message }) });
+    runs.begin(runId);
     const snapshot = await withExecutionBudget(async (signal) => {
-      const read = await readMaterial(claim, images, { env, signal, deadlineMs });
+      const read = await readInput(message, images, { env, signal, deadlineMs });
       message = read.message;
       return runCheck({
-        message, material: read.material, intake: read.pages, notice: read.notice, env, signal, deadlineMs, recorder,
+        ...read, env, signal, deadlineMs, recorder,
         onSnapshot: (progress) => runs.emitSnapshot(runId, progress),
       });
     }, { signal: cancelled ?? undefined, timeoutMs: totalTimeoutMs, label: "整体核查" });

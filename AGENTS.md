@@ -31,3 +31,15 @@
 ## 怎么说
 
 跟用户说话、写 Issue 和验收说明时，使用明确的对象、动作和条件。同一个词保持同一个含义；新术语先解释，不用内部代码名代替用户能理解的功能。报告状态时区分已修改、已检查、已在真实用户路径验证和已发布。
+
+## 第一次接手，先读这些
+
+一次核查从头到尾就在这 13 个文件里，按顺序读，其余的用到再看。路径都从 `apps` 算起。
+
+1. `server/src/lib/check/runCheck.ts`：整条流程，一步一步往下走；`types.ts` 是每步之间传的东西
+2. `server/src/lib/check/` 里的五步：`readInput.ts` 读文字、图片、链接，`understand.ts` 拆成几点，`gather.ts` 搜索并打开网页（`passage.ts` 挑出相关的段落），`weigh.ts` 让模型判断，`verify.ts` 用程序核对原句
+3. `shared/investigation/quote.ts`：怎样算“网页里真有这句话”
+4. `server/src/lib/check/snapshot.ts`：写成存档，开头有三处叫法的对照表
+5. `shared/domain/labels.ts`、`shared/investigation/harm.ts`、`src/lib/present.ts`：页面上的字和颜色从哪来
+
+`message` 是用户贴的整段话，`claim` 是其中一点。请求体、旧记录里的 `claim` 指整段话，那是对外的老名字，不要改。

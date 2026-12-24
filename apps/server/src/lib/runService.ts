@@ -4,14 +4,15 @@ import { validateInvestigationSnapshot, type InterruptionReason, type Investigat
 import type { Reservation } from "./quotaLedger.js";
 import { RUN_FINAL_STATUS, type RunEnding, type RunOutcome } from "./run/outcome.js";
 import { createRunRecorder } from "./runRecorder.js";
-import { isTerminalStatus, type CommitRunInput, type CreateRunInput, type RunRecord, type RunStatus, type RunStore } from "./runStore.js";
+import { isOver } from "../../../shared/run.js";
+import type { CommitRunInput, CreateRunInput, RunRecord, RunStore } from "./runStore.js";
 
 type StartRunInput = Omit<CreateRunInput, "runId" | "caseId" | "now"> & { reservation: Reservation };
 type StartRunResult = { kind: "created" | "existing"; run: RunRecord } | { kind: "conflict"; existing: RunRecord };
 type CancelResult = { kind: "cancelling" | "already-terminal"; run: RunRecord } | { kind: "not-found" };
 
-export function hashRunInput(claim: string, extras: unknown): string {
-  return createHash("sha256").update(`${claim}\u0000${JSON.stringify(extras)}`).digest("hex").slice(0, 32);
+export function hashRunInput(message: string, extras: unknown): string {
+  return createHash("sha256").update(`${message}\u0000${JSON.stringify(extras)}`).digest("hex").slice(0, 32);
 }
 
 /** 没跑完的最后一帧：已经读到的网页都留着，没判断完的点标成中断。 */
@@ -36,7 +37,7 @@ export function createRunService(store: RunStore) {
 
   function commit(runId: string, input: CommitRunInput) {
     const result = store.commit(runId, input);
-    if (isTerminalStatus(result.run.status)) ended(runId);
+    if (isOver(result.run.status)) ended(runId);
     for (const event of result.events) {
       for (const listener of [...(subscribers.get(runId) ?? [])]) {
         try { listener(event); } catch { subscribers.get(runId)?.delete(listener); }
@@ -82,32 +83,31 @@ export function createRunService(store: RunStore) {
         throw error;
       }
     },
-    advance(runId: string, status: RunStatus): void {
-      const current = store.get(runId);
-      if (!current || isTerminalStatus(current.status) || current.status === status) return;
-      commit(runId, { status, events: [{ type: "run_state", status, terminal: isTerminalStatus(status) }] });
+    /** 开始执行。查到哪一步由快照的 phase 说，不记在 status 里。 */
+    begin(runId: string): void {
+      if (store.get(runId)?.status === "accepted") commit(runId, { status: "running", events: [{ type: "run_state", status: "running", terminal: false }] });
     },
     cancel(runId: string): CancelResult {
       const current = store.get(runId);
       if (!current) return { kind: "not-found" };
-      if (isTerminalStatus(current.status)) return { kind: "already-terminal", run: current };
+      if (isOver(current.status)) return { kind: "already-terminal", run: current };
       const result = commit(runId, { status: "cancelling", events: [{ type: "run_state", status: "cancelling", terminal: false }] });
       active.get(runId)?.abort(new Error("cancelled-by-user"));
       return { kind: "cancelling", run: result.run };
     },
-    /** In-progress snapshots only; a run's last snapshot is published by settle. */
+    /** In-progress snapshots only; a run's last snapshot is published by end. */
     emitSnapshot(runId: string, snapshot: InvestigationSnapshot): void {
       if (!active.has(runId) || snapshot.phase === "complete" || snapshot.phase === "interrupted") return;
-      commit(runId, { snapshot, status: snapshot.phase === "judging" ? "judging" : "investigating", events: [snapshotEvent(snapshot)] });
+      commit(runId, { snapshot, events: [snapshotEvent(snapshot)] });
     },
     /**
      * End a run: publish its last snapshot and result, then the terminal state; the quota settles by outcome as it ends.
      * A final result whose evidence is not in this run's saved materials throws before anything is written;
      * the caller ends the run as a failure instead.
      */
-    settle(runId: string, ending: RunEnding): void {
+    end(runId: string, ending: RunEnding): void {
       const current = store.get(runId);
-      if (!current || isTerminalStatus(current.status)) return;
+      if (!current || isOver(current.status)) return;
       const outcome = current.status === "cancelling" ? "cancelled" : ending.outcome;
       const status = RUN_FINAL_STATUS[outcome];
       let snapshot: InvestigationSnapshot;

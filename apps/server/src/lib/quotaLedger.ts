@@ -13,7 +13,7 @@ import {
   shanghaiDayKey,
 } from "../../../shared/quota.js";
 import type { GuestIdentity } from "./guestIdentity.js";
-import { loadSnapshot, registerSnapshotSource } from "./jsonSnapshot.js";
+import { readQuotaFile, writeQuotaFile } from "./quotaFile.js";
 import type { RunOutcome } from "./run/outcome.js";
 
 type QuotaKind = "check" | "share";
@@ -64,11 +64,11 @@ const buckets: Record<QuotaKind, { guests: Map<string, Bucket>; ips: Map<string,
 };
 
 // ── 持久化（重启后 inflight 不可信，清零；跨天的桶不再恢复）──
-const QUOTA_SNAPSHOT_FILE = "quota.json";
 type BucketRows = Array<[string, Bucket]>;
-type QuotaSnapshot = { guests?: BucketRows; guestsByIp?: BucketRows; shareGuests?: BucketRows; shareIps?: BucketRows };
+/** 键名已经写在线上的 quota.json 里，不能改：guests、guestsByIp 是核查，shareGuests、shareIps 是分享。 */
+type QuotaFile = { guests?: BucketRows; guestsByIp?: BucketRows; shareGuests?: BucketRows; shareIps?: BucketRows };
 
-function snapshotQuota(): QuotaSnapshot {
+function todayUsage(): QuotaFile {
   const today = shanghaiDayKey();
   const rows = (map: Map<string, Bucket>): BucketRows => [...map.entries()].filter(([, b]) => b.day === today);
   return {
@@ -81,7 +81,7 @@ function snapshotQuota(): QuotaSnapshot {
 
 {
   const today = shanghaiDayKey();
-  const restored = loadSnapshot<QuotaSnapshot>(QUOTA_SNAPSHOT_FILE);
+  const restored = readQuotaFile<QuotaFile>();
   const restore = (map: Map<string, Bucket>, rows: BucketRows | undefined) => {
     for (const [key, b] of rows ?? []) if (b.day === today) map.set(key, { ...b, inflight: 0 });
   };
@@ -91,8 +91,9 @@ function snapshotQuota(): QuotaSnapshot {
     restore(buckets.share.guests, restored.shareGuests);
     restore(buckets.share.ips, restored.shareIps);
   }
-  registerSnapshotSource(QUOTA_SNAPSHOT_FILE, snapshotQuota);
 }
+
+export const saveQuota = (): void => writeQuotaFile(todayUsage());
 
 function syncBucket(bucket: Bucket | undefined, day: string): Bucket {
   if (!bucket || bucket.day !== day) return { day, used: 0, inflight: 0 };

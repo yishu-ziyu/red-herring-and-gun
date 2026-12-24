@@ -3,6 +3,10 @@
  *
  * 单机单进程部署不引入 Redis / 消息队列：一个本地库文件，驱动藏在 repository 接口后面。
  * 用 Node 22 自带的 `node:sqlite`，不装第三方依赖；调查与分享要求持久化可用，否则拒绝启动。
+ *
+ * 现在读写的表：runs（一次核查）、run_inputs（用户贴的）、run_results（查完的快照）、run_events（发给页面的进度）、
+ * run_materials（读到的网页、模型的原始回答，只留底）、shares（分享）、runtime_owner（防止开两个进程）。
+ * cases、conversations、run_activities、run_attempts 是旧版的，建表语句留着只为老库能接着用。
  */
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";

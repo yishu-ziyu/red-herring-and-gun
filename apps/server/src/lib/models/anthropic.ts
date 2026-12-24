@@ -47,7 +47,7 @@ export const anthropic: ModelProvider = {
   vision: true,
   apiKeyEnv: "ANTHROPIC_API_KEY",
   configured: (env) => Boolean(envValue(env, "ANTHROPIC_API_KEY")),
-  modelFor: (env, agentId) => modelFromEnv(env, "ANTHROPIC", agentId, "claude-haiku-5-5"),
+  modelFor: (env, step) => modelFromEnv(env, "ANTHROPIC", step, "claude-haiku-5-5"),
   timeoutMs: (env) => getTimeoutMs(env, "ANTHROPIC_PROVIDER_TIMEOUT_MS", DEFAULT_TIMEOUT_MS),
   skipAfterTimeouts: () => 2,
   async call({ env, model, system, user, images, maxTokens, signal }) {

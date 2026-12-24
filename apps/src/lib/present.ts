@@ -13,8 +13,8 @@ export const TONE_MARK: Record<Tone, string> = {
 };
 
 /** 旧版把读图结果、追问说明拼在原话后面。 */
-export function messageOf(claim: string): string {
-  const own = claim.split("【用户上传材料的真实工具预处理结果】")[0]!.split("（同一条核查的追问")[0]!.trim();
+export function messageOf(originalClaim: string): string {
+  const own = originalClaim.split("【用户上传材料的真实工具预处理结果】")[0]!.split("（同一条核查的追问")[0]!.trim();
   return own.startsWith("请核查用户上传的") ? "（一张图片）" : own;
 }
 
@@ -22,6 +22,9 @@ export function dayOf(value: string | number | undefined): string {
   const date = new Date(value ?? NaN);
   return Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
 }
+
+/** 核查时打开的网页。用户自己贴的链接不算：它是被核查的东西，不能证明它自己。 */
+export const openedPages = (snapshot: Snapshot): InvestigationSource[] => snapshot.sources.filter((source) => source.material !== "user-intake");
 
 export type Quote = { text: string; around: string; role: "support" | "contradict" | "background"; source: InvestigationSource; href: string };
 export type PointView = { id: string; n: number; claim: string; span: { start: number; end: number } | null; label: LabelKey | null; reason: string; missing: string; harmful: boolean; quotes: Quote[] };
@@ -39,7 +42,7 @@ export function pointsOf(snapshot: Snapshot): PointView[] {
   const sources = new Map(snapshot.sources.map((source) => [source.id, source]));
   return snapshot.claims.map((claim, i) => ({
     id: claim.id, n: i + 1, claim: claim.text, span: claim.originalSpan ?? null, label: labelOf(claim), reason: claim.reason ?? "",
-    harmful: claim.label === "false" && claim.harm !== undefined,
+    harmful: claim.harm !== undefined,
     missing: claim.gaps.find((gap) => gap.status === "open")?.description ?? "",
     quotes: claim.evidence.flatMap((link): Quote[] => {
       const source = sources.get(link.sourceId);

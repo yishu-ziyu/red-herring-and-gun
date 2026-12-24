@@ -1,6 +1,9 @@
+/** 全部的模型调用就这三处：读图（check/readInput）、读懂（check/understand）、判断（check/weigh）。 */
+export type ModelStep = "vision" | "understand" | "weigh";
+
 export interface ModelRequest {
   env: Record<string, string>;
-  agentId?: string;
+  step: ModelStep;
   model: string;
   system: string;
   user: string;
@@ -14,7 +17,6 @@ export interface ModelReply {
   text: string;
   /** `<provider>:<model>` */
   model: string;
-  reasoning?: string;
 }
 
 export interface ModelProvider {
@@ -22,7 +24,7 @@ export interface ModelProvider {
   vision: boolean;
   apiKeyEnv: string;
   configured(env: Record<string, string>): boolean;
-  modelFor(env: Record<string, string>, agentId: string | undefined, withImages: boolean): string;
+  modelFor(env: Record<string, string>, step: ModelStep, withImages: boolean): string;
   /** Per-attempt timeout for this model; undefined means the caller's default. */
   timeoutMs(env: Record<string, string>, model: string): number | undefined;
   /** How many timeouts in a row make the router skip this provider for the process. */
@@ -80,18 +82,15 @@ export function envValue(env: Record<string, string>, key: string): string {
   return fromEnv || process.env[key]?.trim() || "";
 }
 
-/** "rumor_detector" / "report-composer" -> "RUMOR_DETECTOR" / "REPORT_COMPOSER" */
-export function agentEnvKey(agentId?: string): string {
-  return agentId ? agentId.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").toUpperCase() : "";
-}
+/** ORCHESTRATE_WEIGH_PROVIDER_ORDER、STEPFUN_WEIGH_MODEL 这类变量名里的那一段。 */
+export const stepEnvKey = (step: ModelStep): string => step.toUpperCase();
 
-/** <PREFIX>_<AGENT>_MODEL, then <PREFIX>_MODEL, then the provider default. */
+/** <PREFIX>_<STEP>_MODEL, then <PREFIX>_MODEL, then the provider default. */
 export function modelFromEnv(
   env: Record<string, string>,
   prefix: string,
-  agentId: string | undefined,
+  step: ModelStep,
   fallback: string
 ): string {
-  const key = agentEnvKey(agentId);
-  return (key && envValue(env, `${prefix}_${key}_MODEL`)) || envValue(env, `${prefix}_MODEL`) || fallback;
+  return envValue(env, `${prefix}_${stepEnvKey(step)}_MODEL`) || envValue(env, `${prefix}_MODEL`) || fallback;
 }

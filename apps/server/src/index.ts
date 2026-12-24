@@ -4,7 +4,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { createHandlers } from "./handlers.js";
 import { checksQuotaHandler } from "./lib/checkQuota.js";
-import { flushSnapshots, startSnapshotLoop } from "./lib/jsonSnapshot.js";
+import { saveQuota } from "./lib/quotaLedger.js";
 import { sessionSecretFromEnv } from "./lib/signedCookie.js";
 
 dotenv.config();
@@ -73,15 +73,11 @@ app.use((error: unknown, _req: express.Request, res: express.Response, next: exp
 
 app.listen(PORT, HOST, () => {
   console.log(`Red Herring API Server running on http://${HOST}:${PORT}`);
-  // 周期快照落盘 + 退出前 flush（SIGTERM 也覆盖 tsx watch 的热重载）
-  startSnapshotLoop();
-  let flushed = false;
-  const flushAndExit = () => {
-    if (flushed) return;
-    flushed = true;
-    flushSnapshots();
+  setInterval(saveQuota, 5_000).unref();
+  const saveAndExit = () => {
+    saveQuota();
     process.exit(0);
   };
-  process.on("SIGTERM", flushAndExit);
-  process.on("SIGINT", flushAndExit);
+  process.on("SIGTERM", saveAndExit);
+  process.on("SIGINT", saveAndExit);
 });

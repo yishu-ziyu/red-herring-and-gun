@@ -1,5 +1,5 @@
 import { getTimeoutMs } from "../executionBudget.js";
-import { callAnthropicMessages } from "./anthropicClient.js";
+import { callMessages } from "./messagesProtocol.js";
 import { envValue, modelFromEnv, type ModelProvider } from "./provider.js";
 
 // thinking counts toward max_tokens, so the budget has to hold both the thinking and the answer.
@@ -48,7 +48,7 @@ export const minimax: ModelProvider = {
   vision: false,
   apiKeyEnv: "MINIMAX_API_KEY",
   configured: (env) => Boolean(envValue(env, "MINIMAX_API_KEY")),
-  modelFor: (env, agentId) => modelFromEnv(env, "MINIMAX", agentId, "MiniMax-M2.7-highspeed"),
+  modelFor: (env, step) => modelFromEnv(env, "MINIMAX", step, "MiniMax-M2.7-highspeed"),
   timeoutMs(env, model) {
     if (isM3(model)) return getTimeoutMs(env, "MINIMAX_M3_PROVIDER_TIMEOUT_MS", M3_DEFAULT_TIMEOUT_MS);
     if (isM27(model)) return getTimeoutMs(env, "MINIMAX_M27_PROVIDER_TIMEOUT_MS", M27_DEFAULT_TIMEOUT_MS);
@@ -59,7 +59,7 @@ export const minimax: ModelProvider = {
     const baseUrl = envValue(env, "MINIMAX_BASE_URL") || "https://api.minimaxi.com/anthropic";
     const apiKey = envValue(env, "MINIMAX_API_KEY");
     const thinking = thinkingFor(env, model);
-    const reply = await callAnthropicMessages({
+    const reply = await callMessages({
       label: "MiniMax",
       url: messagesUrl(baseUrl),
       headers: envValue(env, "MINIMAX_AUTH_HEADER").toLowerCase() === "bearer"

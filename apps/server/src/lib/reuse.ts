@@ -6,7 +6,7 @@ import type { PublishedRunResult } from "./runStore.js";
 
 const REUSE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-function normalizeClaimForReuse(text: string): string {
+function normalized(text: string): string {
   return text
     .trim()
     .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
@@ -15,13 +15,13 @@ function normalizeClaimForReuse(text: string): string {
     .replace(/[\s\p{P}~`^|]/gu, "");
 }
 
-export function findReusableResult(runs: RunService, claim: string, now = Date.now()): PublishedRunResult | null {
-  const key = normalizeClaimForReuse(claim);
+export function findReusableResult(runs: RunService, message: string, now = Date.now()): PublishedRunResult | null {
+  const key = normalized(message);
   // 带链接的不复用：网址没变，里面的文章可能改了。
-  if (!key || /https?:\/\//.test(claim)) return null;
+  if (!key || /https?:\/\//.test(message)) return null;
   const since = now - REUSE_WINDOW_MS;
   for (const candidate of runs.listReuseCandidates(since)) {
-    if (normalizeClaimForReuse(candidate.claim) !== key) continue;
+    if (normalized(candidate.message) !== key) continue;
     const result = runs.getResult(candidate.runId);
     const snapshot = result?.snapshot;
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
@@ -36,26 +36,26 @@ export function findReusableResult(runs: RunService, claim: string, now = Date.n
   return null;
 }
 
-function relocateSpans(snapshot: InvestigationSnapshot, claim: string): InvestigationSnapshot {
-  if (snapshot.originalClaim === claim) return snapshot;
+function relocateSpans(snapshot: InvestigationSnapshot, message: string): InvestigationSnapshot {
+  if (snapshot.originalClaim === message) return snapshot;
   const previous = snapshot.originalClaim;
   return {
     ...snapshot,
-    originalClaim: claim,
-    claims: snapshot.claims.map((item) => {
-      if (!item.originalSpan) return item;
-      const { originalSpan, ...rest } = item;
+    originalClaim: message,
+    claims: snapshot.claims.map((claim) => {
+      if (!claim.originalSpan) return claim;
+      const { originalSpan, ...rest } = claim;
       const piece = previous.slice(originalSpan.start, originalSpan.end);
-      const start = piece ? claim.indexOf(piece) : -1;
+      const start = piece ? message.indexOf(piece) : -1;
       return start >= 0 ? { ...rest, originalSpan: { start, end: start + piece.length } } : rest;
     }),
   };
 }
 
-export function commitReusedResult(runs: RunService, run: { runId: string; claim: string }, source: PublishedRunResult): void {
-  const { runId, claim } = run;
+export function commitReusedResult(runs: RunService, run: { runId: string; message: string }, source: PublishedRunResult): void {
+  const { runId, message } = run;
   const recorder = createRunRecorder(runId);
-  recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim }) });
+  recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim: message }) });
   const sourceRecorder = createRunRecorder(source.runId);
   const copied = new Map<string, string>();
   const copy = (materialId: string | undefined): string | undefined => {
@@ -73,7 +73,7 @@ export function commitReusedResult(runs: RunService, run: { runId: string; claim
     copied.set(materialId, next);
     return next;
   };
-  const base = relocateSpans(structuredClone(source.snapshot), claim);
+  const base = relocateSpans(structuredClone(source.snapshot), message);
   const checkedAt = base.checkedAt ?? new Date(source.createdAt).toISOString();
   const snapshot: InvestigationSnapshot = {
     ...base,
@@ -84,9 +84,5 @@ export function commitReusedResult(runs: RunService, run: { runId: string; claim
     })),
     reusedFrom: { checkedAt },
   };
-  runs.settle(runId, {
-    outcome: "reused",
-    message: claim,
-    snapshot,
-  });
+  runs.end(runId, { outcome: "reused", message, snapshot });
 }

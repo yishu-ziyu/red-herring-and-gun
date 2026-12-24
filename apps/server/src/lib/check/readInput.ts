@@ -1,5 +1,6 @@
 /** 第零步：把用户给的东西读成文字。图片读出字，链接打开读正文。读不出来就说读不出来，不假装查过。 */
 import type { ExecutionBudget } from "../executionBudget.js";
+import { MAX_IMAGES } from "../../../../shared/limits.js";
 import { canonicalizeUrl } from "../publicWeb.js";
 import { callJson } from "../providerRouter.js";
 import { readPageText } from "../sourceContent.js";
@@ -7,7 +8,8 @@ import { relevantPassage } from "./passage.js";
 import type { Page } from "./types.js";
 
 const MAX_LINKS = 3;
-const MAX_IMAGES = 4;
+/** 原话加上图片里读出的字，最多给模型这么多；贴文字的上限是 8000，只有图里字特别多才会碰到。 */
+const MAX_PROMPT_CHARS = 20_000;
 const IMAGE_TIMEOUT_MS = 60_000;
 const URL_RE = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"'<>]+/g;
 
@@ -18,7 +20,16 @@ export class UnreadableMaterialError extends Error {
   }
 }
 
-export type Material = { message: string; material: string; pages: Page[]; notice?: string };
+export type ReadInput = {
+  /** 页面上显示的原话。 */
+  message: string;
+  /** 给模型看的：原话，带链接时后面接上链接里的正文。 */
+  prompt: string;
+  /** 原话里的链接打开后的网页。 */
+  linkedPages: Page[];
+  /** 有一部分没读出来时，页面上要写明的那句话。 */
+  notice?: string;
+};
 
 const schema = {
   type: "object",
@@ -30,43 +41,47 @@ text：图里能看见的文字，按阅读顺序逐字抄。聊天记录保留�
 scene：没有字、或者画面本身就是要人相信的内容时，用一句话写画面里有什么；不猜图里看不见的事。`;
 
 async function readImages(images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<string> {
-  const read = () => callJson({
-    agentId: "vision", system, schema, images, env: ctx.env, signal: ctx.signal, maxTokens: 6000,
+  const read = () => callJson<{ text: string; scene: string }>({
+    step: "vision", system, schema, images, env: ctx.env, signal: ctx.signal, maxTokens: 6000,
     deadlineMs: Math.min(ctx.deadlineMs ?? Infinity, Date.now() + IMAGE_TIMEOUT_MS),
     user: images.length > 1 ? `按顺序读这 ${images.length} 张图。` : "读这张图。",
   });
   // 读图服务偶尔失败一次，重试一次再算读不出来。
-  const { output } = await read().catch((error) => {
+  const { text, scene } = await read().catch((error) => {
     ctx.signal?.throwIfAborted();
     console.warn("[check] 读图失败，重试一次", error);
     return read();
   });
-  const { text, scene } = output as { text: string; scene: string };
   return [text.trim(), scene.trim() && `（画面：${scene.trim()}）`].filter(Boolean).join("\n");
 }
 
-export async function readMaterial(text: string, images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Material> {
-  const own = text.trim();
+export async function readInput(pasted: string, images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<ReadInput> {
+  const own = pasted.trim();
   const urls = [...new Set((own.match(URL_RE) ?? []).map((url) => canonicalizeUrl(url)).filter((url): url is string => Boolean(url)))].slice(0, MAX_LINKS);
   const signal = ctx.signal ?? new AbortController().signal;
   const [seen, reads] = await Promise.all([
     images.length ? readImages(images.slice(0, MAX_IMAGES), ctx).catch(() => { ctx.signal?.throwIfAborted(); return ""; }) : "",
     Promise.all(urls.map((url) => readPageText(url, signal).catch(() => { ctx.signal?.throwIfAborted(); return null; }))),
   ]);
-  const pages = reads.flatMap((read, i): Page[] => read ? [{
+  const linkedPages = reads.flatMap((read, i): Page[] => read ? [{
     url: urls[i]!, title: read.title || urls[i]!, site: new URL(urls[i]!).hostname.replace(/^www\./, ""), date: read.date,
     text: read.text, passage: relevantPassage(read.text, [read.title, own.replace(URL_RE, "")]), truncated: read.truncated, retrievedAt: new Date().toISOString(),
   }] : []);
 
   const words = own.replace(URL_RE, "").trim();
-  if (!words && !seen && !pages.length) throw new UnreadableMaterialError(images.length ? "image" : "link");
-  const missing = [images.length && !seen ? "图片没读出来" : "", urls.length > pages.length ? `${urls.length > 1 ? "有链接" : "链接"}打不开` : ""].filter(Boolean);
+  if (!words && !seen && !linkedPages.length) throw new UnreadableMaterialError(images.length ? "image" : "link");
+  const missing = [images.length && !seen ? "图片没读出来" : "", urls.length > linkedPages.length ? `${urls.length > 1 ? "有链接" : "链接"}打不开` : ""].filter(Boolean);
   // 只贴了链接：页面上显示那篇文章的标题，不只显示一串网址。
-  const message = [words ? own : "", seen, !words && !seen ? pages.map((page) => page.title).join("\n") : ""].filter(Boolean).join("\n\n");
+  const message = [words ? own : "", seen, !words && !seen ? linkedPages.map((page) => page.title).join("\n") : ""].filter(Boolean).join("\n\n");
+  const tooLong = message.length > MAX_PROMPT_CHARS;
+  const notice = [
+    missing.length ? `${missing.join("，")}，只按读到的部分查。` : "",
+    tooLong ? `内容太长，只查了前 ${MAX_PROMPT_CHARS} 字。` : "",
+  ].join("");
   return {
     message,
-    material: [message, ...pages.map((page) => `【链接里的文章：${page.title}】\n${page.passage}`)].join("\n\n"),
-    pages,
-    ...(missing.length ? { notice: `${missing.join("，")}，只按读到的部分查。` } : {}),
+    prompt: [message.slice(0, MAX_PROMPT_CHARS), ...linkedPages.map((page) => `【链接里的文章：${page.title}】\n${page.passage}`)].join("\n\n"),
+    linkedPages,
+    ...(notice ? { notice } : {}),
   };
 }
