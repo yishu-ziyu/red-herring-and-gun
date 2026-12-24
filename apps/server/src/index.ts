@@ -47,7 +47,7 @@ const env = process.env as Record<string, string>;
 const handlers = createHandlers(env);
 
 app.get("/health", handlers.health);
-app.get("/api/checks/quota", (req, res, next) => checksQuotaHandler(req, res).catch(next));
+app.get("/api/checks/quota", checksQuotaHandler);
 
 app.post("/api/investigations", handlers.create);
 app.get("/api/investigations", handlers.list);

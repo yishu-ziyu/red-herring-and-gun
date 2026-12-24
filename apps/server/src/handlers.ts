@@ -67,7 +67,7 @@ export function createHandlers(env: Record<string, string>) {
     const run = ownedRun(req, res);
     if (!run) return;
     // 刚建好、还没有第一份快照时，先把原话显示出来。
-    const snapshot = run.snapshot ?? { schemaVersion: 1, originalClaim: runs.getInput(run.runId)?.claim ?? "", phase: "received", claims: [], sources: [], conflicts: [] };
+    const snapshot = run.snapshot ?? { schemaVersion: 1, originalClaim: runs.getInput(run.runId)?.claim ?? "", phase: "received", claims: [], sources: [] };
     sendJson(res, 200, { runId: run.runId, status: run.status, createdAt: run.createdAt, lastEventSeq: run.lastEventSeq, snapshot });
   });
 

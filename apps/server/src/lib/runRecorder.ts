@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
-import { normalizeInvestigationSourceUrl } from "../../../shared/investigation/sourceIdentity.js";
 import { openDatabase } from "./sqliteStore.js";
 
 type Metadata = Record<string, unknown>;
@@ -63,7 +62,7 @@ export function createRunRecorder(runId: string): RunRecorder {
           return material;
         };
         const sameUrl = (material: RecordedMaterial, url: string) => {
-          if (!material.url || normalizeInvestigationSourceUrl(safeUrl(material.url)) !== normalizeInvestigationSourceUrl(safeUrl(url))) {
+          if (!material.url || safeUrl(material.url) !== safeUrl(url)) {
             throw new Error("Referenced material URL differs from source URL");
           }
         };

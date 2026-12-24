@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase } from "./sqliteStore.js";
-import type { InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
 
 const RUN_STATUSES = ["accepted", "extracting", "investigating", "judging", "completed", "cancelling", "cancelled", "interrupted"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
@@ -21,7 +21,7 @@ export type RunRecord = {
   kind: RunKind;
   status: RunStatus;
   revision: number;
-  snapshot: InvestigationSnapshotV1 | null;
+  snapshot: InvestigationSnapshot | null;
   lastEventSeq: number;
   resultId: string | null;
   createdAt: number;
@@ -34,7 +34,7 @@ export type PublishedRunResult = {
   runId: string;
   revision: number;
   kind: "partial" | "final";
-  snapshot: InvestigationSnapshotV1;
+  snapshot: InvestigationSnapshot;
   createdAt: number;
 };
 export type CreateRunInput = {
@@ -50,15 +50,15 @@ export type CreateRunInput = {
 export type CommitRunInput = {
   events: Record<string, unknown>[];
   status?: RunStatus;
-  snapshot?: InvestigationSnapshotV1;
+  snapshot?: InvestigationSnapshot;
   publication?: "partial" | "final";
 };
 type RunRow = Omit<RunRecord, "snapshot"> & { snapshot: string | null };
 type ResultRow = Omit<PublishedRunResult, "snapshot"> & { snapshot: string };
 function toRecord(row: RunRow): RunRecord {
-  let snapshot: InvestigationSnapshotV1 | null = null;
+  let snapshot: InvestigationSnapshot | null = null;
   if (row.snapshot) {
-    try { snapshot = JSON.parse(row.snapshot) as InvestigationSnapshotV1; } catch { /* Legacy corrupt snapshots stay unavailable. */ }
+    try { snapshot = JSON.parse(row.snapshot) as InvestigationSnapshot; } catch { /* Legacy corrupt snapshots stay unavailable. */ }
   }
   return {
     runId: row.runId, caseId: row.caseId, ownerHash: row.ownerHash,
@@ -70,7 +70,7 @@ function toRecord(row: RunRow): RunRecord {
 }
 const RESULT_COLUMNS = "resultId, runId, revision, kind, snapshot, createdAt";
 function toResult(row: ResultRow): PublishedRunResult {
-  return { ...row, snapshot: JSON.parse(row.snapshot) as InvestigationSnapshotV1 };
+  return { ...row, snapshot: JSON.parse(row.snapshot) as InvestigationSnapshot };
 }
 
 /** Input and diagnostic payloads are private. Never persist transport credentials. */
@@ -205,10 +205,9 @@ function createRunStore(db: DatabaseSync) {
           .all(runId, afterEventSeq, Math.min(limit, 1000))) as Array<{ payload: string }>;
       return rows.map((row) => JSON.parse(row.payload) as DurableRunEvent);
     },
-    getResult(runId: string, revision?: number): PublishedRunResult | null {
-      const row = (revision === undefined
-        ? db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1`).get(runId)
-        : db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? AND revision = ?`).get(runId, revision)) as ResultRow | undefined;
+    /** 最近一次发布的结果。分享和复用读它；页面读 runs.snapshot。 */
+    getResult(runId: string): PublishedRunResult | null {
+      const row = db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1`).get(runId) as ResultRow | undefined;
       return row ? toResult(row) : null;
     },
     listReuseCandidates(sinceMs: number, limit = 500): Array<{ runId: string; claim: string }> {
@@ -240,7 +239,7 @@ function createRunStore(db: DatabaseSync) {
         return true;
       });
     },
-    markInterruptedOnBoot(lastSnapshotOf: (run: RunRecord) => InvestigationSnapshotV1, now = Date.now()): number {
+    markInterruptedOnBoot(lastSnapshotOf: (run: RunRecord) => InvestigationSnapshot, now = Date.now()): number {
       return transaction(() => {
         const rows = db.prepare("SELECT * FROM runs WHERE status NOT IN ('completed', 'interrupted', 'cancelled')").all() as RunRow[];
         for (const row of rows) {

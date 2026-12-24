@@ -3,7 +3,7 @@
  *
  * 不认识 SSE：订阅者来去不影响执行，取消是 run 自己的操作。
  */
-import type { InterruptionReason, InvestigationSnapshotV1 } from "../../../../shared/investigation/schema.js";
+import type { InterruptionReason, InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
 import { SearchUnavailableError } from "../check/gather.js";
 import { readMaterial, UnreadableMaterialError } from "../check/intake.js";
 import { runCheck } from "../check/runCheck.js";

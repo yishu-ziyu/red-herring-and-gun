@@ -1,4 +1,4 @@
-import type { InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
 import { CHECK_METHOD } from "./check/snapshot.js";
 import { createRunRecorder } from "./runRecorder.js";
 import type { RunService } from "./runService.js";
@@ -36,7 +36,7 @@ export function findReusableResult(runs: RunService, claim: string, now = Date.n
   return null;
 }
 
-function relocateSpans(snapshot: InvestigationSnapshotV1, claim: string): InvestigationSnapshotV1 {
+function relocateSpans(snapshot: InvestigationSnapshot, claim: string): InvestigationSnapshot {
   if (snapshot.originalClaim === claim) return snapshot;
   const previous = snapshot.originalClaim;
   return {
@@ -75,7 +75,7 @@ export function commitReusedResult(runs: RunService, run: { runId: string; claim
   };
   const base = relocateSpans(structuredClone(source.snapshot), claim);
   const checkedAt = base.checkedAt ?? new Date(source.createdAt).toISOString();
-  const snapshot: InvestigationSnapshotV1 = {
+  const snapshot: InvestigationSnapshot = {
     ...base,
     sources: base.sources.map((item) => (item.materialId ? { ...item, materialId: copy(item.materialId)! } : item)),
     claims: base.claims.map((item) => ({

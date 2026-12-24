@@ -1,7 +1,7 @@
 /** 把核查进行到哪一步、查到了什么，写成页面和存档共用的快照。 */
 import { labelToJudgment } from "../../../../shared/domain/labels.js";
 import { investigationSourceId } from "../../../../shared/investigation/sourceIdentity.js";
-import type { InvestigationClaim, InvestigationPhase, InvestigationSnapshotV1, InvestigationSource } from "../../../../shared/investigation/schema.js";
+import type { InvestigationClaim, InvestigationPhase, InvestigationSnapshot, InvestigationSource } from "../../../../shared/investigation/schema.js";
 import type { Evidence, Page, Point, Verdict } from "./types.js";
 
 export const CHECK_METHOD = 2;
@@ -40,7 +40,7 @@ function toEvidence({ page, quote, stance }: Evidence): InvestigationClaim["evid
   };
 }
 
-export function toSnapshot(state: CheckState): InvestigationSnapshotV1 {
+export function toSnapshot(state: CheckState): InvestigationSnapshot {
   const { message, phase, points, pages, verdict } = state;
   const claims = points.map((point, order): InvestigationClaim => {
     const start = point.quote ? message.indexOf(point.quote) : -1;
@@ -57,14 +57,14 @@ export function toSnapshot(state: CheckState): InvestigationSnapshotV1 {
     };
   });
   return {
-    schemaVersion: 1, method: CHECK_METHOD, originalClaim: message, phase, claims, conflicts: [],
+    schemaVersion: 1, method: CHECK_METHOD, originalClaim: message, phase, claims,
     sources: [...(state.intake ?? []).map((p) => toSource(p, true)), ...pages.map((p) => toSource(p, false))],
     ...(state.notice ? { notice: state.notice } : {}),
     ...(verdict ? {
       conclusion: {
         directAnswer: verdict.answer, judgment: labelToJudgment(verdict.label), label: verdict.label, reason: verdict.answer,
         ...(verdict.twist ? { twist: verdict.twist } : {}), ...(verdict.advice ? { advice: verdict.advice } : {}),
-        boundaries: [], claimIds: claims.map((c) => c.id),
+        claimIds: claims.map((c) => c.id),
         sourceIds: [...new Set(claims.flatMap((c) => c.evidence.filter((e) => e.role !== "context-only").map((e) => e.sourceId)))],
       },
       checkedAt: new Date().toISOString(),

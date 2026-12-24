@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Request, Response } from "express";
 import { isLabelKey, labelText } from "../../../shared/domain/labels.js";
-import type { InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
 import { doNotFollow } from "../../../shared/investigation/harm.js";
 import { guestFromRequest } from "./guestIdentity.js";
 import { reserveQuota } from "./quotaLedger.js";
@@ -23,7 +23,7 @@ const TOKEN_BYTES = 24;
 const SHARE_TTL_MS = 30 * 86_400_000;
 
 type ShareRow = { shareId: string; runId: string | null; resultId: string | null; createdAt: number; revokedAt: number | null };
-type Lookup = { state: "ok"; snapshot: InvestigationSnapshotV1 } | { state: "revoked" | "missing" };
+type Lookup = { state: "ok"; snapshot: InvestigationSnapshot } | { state: "revoked" | "missing" };
 
 const MESSAGES = { revoked: "发出这条链接的人把它撤回了", missing: "这条链接打不开，可能已经过期（分享链接保留 30 天）" } as const;
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -39,7 +39,7 @@ function findShare(token: string): ShareRow | undefined {
 }
 
 /** 内部的材料编号不给外人。 */
-function publicSnapshot(snapshot: InvestigationSnapshotV1): InvestigationSnapshotV1 {
+function publicSnapshot(snapshot: InvestigationSnapshot): InvestigationSnapshot {
   return JSON.parse(JSON.stringify(snapshot, (key, value: unknown) => (key === "materialId" || key === "quoteRange" ? undefined : value)));
 }
 

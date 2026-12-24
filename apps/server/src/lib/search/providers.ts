@@ -14,25 +14,19 @@ type SearchProviderId =
   | "minimax_search"
   | "stepfun_search";
 
-/** The one source shape every provider adapter produces. */
+/** 各家搜索返回的都整理成这样。不带摘要：核查只看打开的正文。哪些网站排前面，在 check/gather.ts。 */
 export type SearchSource = {
   title: string;
   url: string;
-  snippet: string;
-  credibility: string;
   publishedAt?: string;
   publisher?: string;
-};
-
-type ProviderResult = {
-  sources: SearchSource[];
 };
 
 interface SearchProvider {
   id: SearchProviderId;
   label: string;
   configured(env: Env): boolean;
-  search(query: string, ctx: { env: Env; signal: AbortSignal }): Promise<ProviderResult>;
+  search(query: string, ctx: { env: Env; signal: AbortSignal }): Promise<SearchSource[]>;
 }
 
 function setting(env: Env, key: string, fallback = ""): string {
@@ -89,34 +83,6 @@ function httpFailMessage(name: string, response: Response, data: unknown): strin
   return `${name} 调用失败：HTTP ${response.status}${detail ? ` ${detail}` : ""}`;
 }
 
-/** 域名启发式：粗标可信度。不是权威鉴定，只减少「按排名瞎标高」的误导。 */
-function estimateSourceCredibility(url: string): string {
-  if (!url) return "未知";
-  try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    if (
-      host.endsWith(".gov.cn") ||
-      host.endsWith(".edu.cn") ||
-      /\.(gov|edu)$/.test(host) ||
-      host.endsWith(".gov") ||
-      host.endsWith(".edu") ||
-      /(who\.int|nih\.gov|cdc\.gov|fda\.gov|nature\.com|science\.org|thelancet\.com|bmj\.com|cas\.cn|chinacdc\.cn|xinhuanet\.com|people\.com\.cn|cctv\.com)$/.test(host) ||
-      host.includes("wikipedia.org")
-    ) {
-      return "高";
-    }
-    if (
-      /(weixin\.qq\.com|zhihu\.com|baidu\.com|toutiao\.com|xiaohongshu\.com|douyin\.com|weibo\.com|bilibili\.com|sohu\.com|netease\.com|qq\.com)$/.test(host) ||
-      host.includes("mp.weixin")
-    ) {
-      return "低";
-    }
-  } catch {
-    return "未知";
-  }
-  return "中";
-}
-
 function mapProviderSources(items: any[]): SearchSource[] {
   const out: SearchSource[] = [];
   for (let index = 0; index < items.length && out.length < 8; index += 1) {
@@ -131,18 +97,6 @@ function mapProviderSources(items: any[]): SearchSource[] {
       // 没标题时不用搜索服务名充当标题：标题会进核查模型输入和来源列表。
       title: String(source?.title || source?.name || source?.site_name || `未命名网页 ${out.length + 1}`).slice(0, 200),
       url,
-      // 关系核验需要看到转折后的限制条件（「虽然……但……」），摘要给足 900 字。
-      snippet: String(
-        source?.summary_ai ||
-          source?.summary ||
-          source?.snippet ||
-          source?.content ||
-          source?.text ||
-          source?.description ||
-          source?.desc ||
-          ""
-      ).slice(0, 900),
-      credibility: estimateSourceCredibility(url),
     };
     if (publishedAt) row.publishedAt = publishedAt;
     if (publisher) row.publisher = publisher;
@@ -259,14 +213,8 @@ function parseAnySearchMarkdownResults(text: string) {
     const url = urlLine?.replace("- **URL**:", "").trim() ?? "";
     const dateLine = lines.find((line) => /^date:/i.test(line));
     const publishedAt = dateLine?.replace(/^date:/i, "").trim() ?? "";
-    const snippet = lines
-      .filter((line) => !line.startsWith("- **URL**:") && !/^date:/i.test(line))
-      .slice(1)
-      .join(" ")
-      .replace(/^-\s*/, "")
-      .trim();
-    return { title, url, snippet, publishedAt };
-  }).filter((item) => item.title || item.url || item.snippet);
+    return { title, url, publishedAt };
+  }).filter((item) => item.url);
 }
 
 const provider360: SearchProvider = {
@@ -306,7 +254,7 @@ const provider360: SearchProvider = {
       data?.result ||
       data?.data ||
       [];
-    return { sources: mapProviderSources(Array.isArray(rawItems) ? rawItems : []) };
+    return mapProviderSources(Array.isArray(rawItems) ? rawItems : []);
   },
 };
 
@@ -350,7 +298,7 @@ const providerAnySearch: SearchProvider = {
     );
     // 限流和额度用完时，它照样回 200，只在正文里写一句话；不当成“没有结果”。
     if (!text.includes("### 1.") && /rate.?limit|quota|api key/i.test(text)) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
-    return { sources: mapProviderSources(parseAnySearchMarkdownResults(text)) };
+    return mapProviderSources(parseAnySearchMarkdownResults(text));
   },
 };
 
@@ -391,9 +339,7 @@ const providerMetaso: SearchProvider = {
       data?.data?.webpages ||
       data?.webpages ||
       [];
-    return {
-      sources: mapProviderSources(Array.isArray(rawItems) ? rawItems : []),
-    };
+    return mapProviderSources(Array.isArray(rawItems) ? rawItems : []);
   },
 };
 
@@ -420,11 +366,7 @@ const providerTavily: SearchProvider = {
     if (!response.ok) {
       throw new Error(`Tavily Search 调用失败：${data?.error || data?.message || response.statusText}`);
     }
-    const items = (Array.isArray(data?.results) ? data.results : []).map((s: any) => ({
-      ...s,
-      snippet: s?.content || s?.raw_content || s?.snippet,
-    }));
-    return { sources: mapProviderSources(items) };
+    return mapProviderSources(Array.isArray(data?.results) ? data.results : []);
   },
 };
 
@@ -443,7 +385,6 @@ const providerExa: SearchProvider = {
         query,
         type: setting(env, "EXA_SEARCH_TYPE", "auto"),
         numResults: Number(setting(env, "EXA_MAX_RESULTS", "6")),
-        // highlights 作主摘要（省 token）；text 短截断作兜底
         contents: {
           highlights: true,
           text: { maxCharacters: 800 },
@@ -453,15 +394,7 @@ const providerExa: SearchProvider = {
     if (!response.ok) {
       throw new Error(`Exa Search 调用失败：${data?.error?.message || data?.error || data?.message || response.statusText}`);
     }
-    const items = (Array.isArray(data?.results) ? data.results : []).map((s: any) => ({
-      ...s,
-      snippet:
-        (Array.isArray(s?.highlights) ? s.highlights.filter(Boolean).join(" ") : "") ||
-        s?.summary ||
-        s?.text ||
-        "",
-    }));
-    return { sources: mapProviderSources(items) };
+    return mapProviderSources(Array.isArray(data?.results) ? data.results : []);
   },
 };
 
@@ -481,7 +414,7 @@ const providerMiniMax: SearchProvider = {
     if (!response.ok) throw new Error(httpFailMessage("MiniMax", response, data));
     throwIfMiniMaxSearchFailed(data);
     const organic = Array.isArray(data?.organic) ? data.organic : [];
-    return { sources: mapProviderSources(organic) };
+    return mapProviderSources(organic);
   },
 };
 
@@ -510,7 +443,7 @@ const providerStepFun: SearchProvider = {
     }, env, "阶跃 Step Plan");
     const data = parseJsonOrSse(await response.text().catch(() => ""));
     if (!response.ok) throw new Error(httpFailMessage("阶跃 Step Plan", response, data));
-    return { sources: mapProviderSources(mcpSearchRows(data)) };
+    return mapProviderSources(mcpSearchRows(data));
   },
 };
 
@@ -533,7 +466,7 @@ export async function callProvider(
   provider: SearchProvider,
   query: string,
   ctx: ExecutionBudget & { env: Env },
-): Promise<ProviderResult> {
+): Promise<SearchSource[]> {
   ctx.signal?.throwIfAborted();
   const until = searchQuotaExhaustedUntil.get(provider.id);
   if (typeof until === "number" && until > Date.now()) {

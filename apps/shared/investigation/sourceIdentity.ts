@@ -1,8 +1,3 @@
-/** 来源编号只由网址决定：同一个网址在一次核查的每份快照里编号都一样。 */
-export function normalizeInvestigationSourceUrl(url: string): string {
-  return url.trim();
-}
-
 function fnv1a64Hex(input: string): string {
   let hash = 0xcbf29ce484222325n;
   for (const byte of new TextEncoder().encode(input)) {
@@ -12,6 +7,7 @@ function fnv1a64Hex(input: string): string {
   return hash.toString(16).padStart(16, "0");
 }
 
+/** 来源编号只由网址决定。算法不能变：老记录里的编号是照它算的。 */
 export function investigationSourceId(url: string): string {
-  return `src-${fnv1a64Hex(normalizeInvestigationSourceUrl(url))}`;
+  return `src-${fnv1a64Hex(url.trim())}`;
 }

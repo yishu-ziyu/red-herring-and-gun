@@ -1,5 +1,5 @@
 /** 和后端说话的唯一地方。靠访客 cookie 认人。 */
-import type { InvestigationSnapshotV1 as Snapshot } from "@shared/investigation/schema";
+import type { InvestigationSnapshot as Snapshot } from "@shared/investigation/schema";
 import type { LabelKey } from "@shared/domain/labels";
 
 export type { Snapshot };

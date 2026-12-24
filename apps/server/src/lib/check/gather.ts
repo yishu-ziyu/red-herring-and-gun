@@ -58,7 +58,7 @@ async function searchAll(queries: string[], ctx: ExecutionBudget & { env: Env })
   const reasons: string[] = [];
   const lists = await Promise.all(queries.flatMap((query) => providers.map(async (provider) => {
     for (let attempt = 0; ; attempt += 1) {
-      try { return (await callProvider(provider, query, ctx)).sources; }
+      try { return await callProvider(provider, query, ctx); }
       catch (error) {
         ctx.signal?.throwIfAborted();
         // 握手阶段断开很常见，马上再试一次基本能通。

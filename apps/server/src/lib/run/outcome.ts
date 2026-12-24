@@ -1,5 +1,5 @@
 /** 一次执行的结局词表：run 落什么终态、额度退不退，都从这里查。 */
-import type { InterruptionReason, InvestigationSnapshotV1 } from "../../../../shared/investigation/schema.js";
+import type { InterruptionReason, InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
 
 export type RunOutcome =
   /** 正常查完，“查不清”也算查完。 */
@@ -27,7 +27,7 @@ export type RunEnding = {
   /** 页面上显示的原话；没有任何快照时中断帧用它。 */
   message: string;
   /** 这次执行最后产出的快照：完成帧，或中断前最后一帧。 */
-  snapshot?: InvestigationSnapshotV1;
+  snapshot?: InvestigationSnapshot;
   /** 没查完的原因；查完的没有。 */
   reason?: InterruptionReason;
 };

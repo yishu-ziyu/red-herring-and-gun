@@ -1,6 +1,6 @@
 /** Durable run authority: commit before broadcasting; no in-memory persistence fallback. */
 import { createHash, randomUUID } from "node:crypto";
-import { validateInvestigationSnapshot, type InterruptionReason, type InvestigationSnapshotV1 } from "../../../shared/investigation/schema.js";
+import { validateInvestigationSnapshot, type InterruptionReason, type InvestigationSnapshot } from "../../../shared/investigation/schema.js";
 import type { Reservation } from "./quotaLedger.js";
 import { RUN_FINAL_STATUS, type RunEnding, type RunOutcome } from "./run/outcome.js";
 import { createRunRecorder } from "./runRecorder.js";
@@ -15,8 +15,8 @@ export function hashRunInput(claim: string, extras: unknown): string {
 }
 
 /** 没跑完的最后一帧：已经读到的网页都留着，没判断完的点标成中断。 */
-function interrupted(last: InvestigationSnapshotV1 | undefined, message: string, reason: InterruptionReason | undefined): InvestigationSnapshotV1 {
-  const base = last ?? { schemaVersion: 1 as const, originalClaim: message, claims: [], sources: [], conflicts: [] };
+function interrupted(last: InvestigationSnapshot | undefined, message: string, reason: InterruptionReason | undefined): InvestigationSnapshot {
+  const base = last ?? { schemaVersion: 1 as const, originalClaim: message, claims: [], sources: [] };
   return {
     ...base,
     phase: "interrupted",
@@ -25,7 +25,7 @@ function interrupted(last: InvestigationSnapshotV1 | undefined, message: string,
   };
 }
 
-const snapshotEvent = (snapshot: InvestigationSnapshotV1) => ({ type: "investigation_snapshot", investigation: snapshot });
+const snapshotEvent = (snapshot: InvestigationSnapshot) => ({ type: "investigation_snapshot", investigation: snapshot });
 
 export type RunService = ReturnType<typeof createRunService>;
 export function createRunService(store: RunStore) {
@@ -96,7 +96,7 @@ export function createRunService(store: RunStore) {
       return { kind: "cancelling", run: result.run };
     },
     /** In-progress snapshots only; a run's last snapshot is published by settle. */
-    emitSnapshot(runId: string, snapshot: InvestigationSnapshotV1): void {
+    emitSnapshot(runId: string, snapshot: InvestigationSnapshot): void {
       if (!active.has(runId) || snapshot.phase === "complete" || snapshot.phase === "interrupted") return;
       commit(runId, { snapshot, status: snapshot.phase === "judging" ? "judging" : "investigating", events: [snapshotEvent(snapshot)] });
     },
@@ -110,7 +110,7 @@ export function createRunService(store: RunStore) {
       if (!current || isTerminalStatus(current.status)) return;
       const outcome = current.status === "cancelling" ? "cancelled" : ending.outcome;
       const status = RUN_FINAL_STATUS[outcome];
-      let snapshot: InvestigationSnapshotV1;
+      let snapshot: InvestigationSnapshot;
       if (status === "completed") {
         if (!ending.snapshot) throw new Error("Final result has no recorded investigation");
         snapshot = validateInvestigationSnapshot(ending.snapshot);

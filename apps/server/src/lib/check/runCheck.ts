@@ -2,7 +2,7 @@
  * 一次核查：读懂这段话 → 搜索并打开网页 → 对着正文判断 → 程序核对引文 → 证据不够时换个找法再来一轮。
  * 每走一步发一份快照。只有搜索整体不可用、模型整体不可用才算没查成；这两种情况抛错，不冒充“查不清”。
  */
-import type { InvestigationSnapshotV1 } from "../../../../shared/investigation/schema.js";
+import type { InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
 import type { ExecutionBudget } from "../executionBudget.js";
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
@@ -26,12 +26,12 @@ type CheckInput = ExecutionBudget & {
   notice?: string;
   env: Record<string, string>;
   recorder?: RunRecorder;
-  onSnapshot?: (snapshot: InvestigationSnapshotV1) => void;
+  onSnapshot?: (snapshot: InvestigationSnapshot) => void;
 };
 
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 
-export async function runCheck(input: CheckInput): Promise<InvestigationSnapshotV1> {
+export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot> {
   const { message, recorder } = input;
   const material = input.material ?? message;
   const ctx = { env: input.env, signal: input.signal, deadlineMs: input.deadlineMs };
