@@ -13,11 +13,13 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
   const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<HistoryRow[] | null>(null);
   const [error, setError] = useState("");
+  const [asking, setAsking] = useState("");
 
   useEffect(() => {
     if (!open) { dialog.current?.close(); return; }
     dialog.current?.showModal();
     setError("");
+    setAsking("");
     loadHistory().then(setRows, (e: Error) => setError(e.message));
   }, [open]);
 
@@ -59,8 +61,10 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}
                 </span>
               </a>
-              {isOver(row.status) ? (
-                <button type="button" aria-label={`删除：${messageOf(row.claim).slice(0, 20)}`} onClick={() => void remove(row)} className="mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] text-soft hover:bg-ink/5 hover:text-no">
+              {asking === row.runId ? (
+                <button type="button" autoFocus onBlur={() => setAsking("")} onClick={() => void remove(row)} className="mt-2 min-h-11 shrink-0 px-3 text-sm font-semibold text-no underline underline-offset-4">确认删除</button>
+              ) : isOver(row.status) ? (
+                <button type="button" aria-label={`删除：${messageOf(row.claim).slice(0, 20)}`} onClick={() => setAsking(row.runId)} className="mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] text-soft hover:bg-ink/5 hover:text-no">
                   <Trash2 className="size-4" aria-hidden />
                 </button>
               ) : null}

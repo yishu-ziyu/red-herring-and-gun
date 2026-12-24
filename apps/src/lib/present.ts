@@ -20,7 +20,7 @@ export function messageOf(originalClaim: string): string {
 
 export function dayOf(value: string | number | undefined): string {
   const date = new Date(value ?? NaN);
-  return Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()} 年 ${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  return Number.isNaN(date.getTime()) ? "" : `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
 /** 核查时打开的网页。用户自己贴的链接不算：它是被核查的东西，不能证明它自己。 */
@@ -52,8 +52,24 @@ export function pointsOf(snapshot: Snapshot): PointView[] {
   }));
 }
 
-/** headline 是页面上最大的几个字，under 是它下面补的一句。平时就是判断本身；照做会伤到人时，先说别照做。 */
-export type VerdictView = { label: LabelKey; headline: string; under: string; tone: Tone; harmful: boolean; answer: string; twist: string; advice: string };
+/** headline 是页面上最大的几个字，平时就是判断本身；照做会伤到人时先说别照做，danger 说明是哪几点。whole 说每一点各判成什么。 */
+export type VerdictView = { label: LabelKey; headline: string; danger: string; whole: string; tone: Tone; harmful: boolean; answer: string; twist: string; advice: string };
+
+/** “第 1 点基本属实，第 2、3 点不属实”。各点都一样时不用说。 */
+function eachPoint(snapshot: Snapshot): string {
+  const byLabel = new Map<string, number[]>();
+  snapshot.claims.forEach((claim, i) => {
+    const label = labelOf(claim);
+    if (label) byLabel.set(labelText(label), [...(byLabel.get(labelText(label)) ?? []), i + 1]);
+  });
+  return byLabel.size > 1 ? [...byLabel].map(([label, at]) => `第 ${at.join("、")} 点${label}`).join("，") : "";
+}
+
+/** 查不清的时候，着急的人也要知道下一步。 */
+const NEXT_STEP: Partial<Record<LabelKey, string>> = {
+  unresolved: "先不转发，也不急着照做。要紧的话，直接问管这件事的部门。",
+  disputed: "先不照做，也不转发，等说法一致了再说。",
+};
 
 export function verdictOf(snapshot: Snapshot): VerdictView | null {
   const { conclusion } = snapshot;
@@ -62,8 +78,8 @@ export function verdictOf(snapshot: Snapshot): VerdictView | null {
   const answer = (conclusion.reason ?? conclusion.directAnswer).trim();
   const stop = doNotFollow(snapshot);
   return {
-    label, headline: stop?.headline ?? labelText(label), under: stop ? `${labelText(label)}，${stop.why}` : "", tone: stop ? "no" : toneOf(label), harmful: stop !== null,
-    answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice ?? "",
+    label, headline: stop?.headline ?? labelText(label), danger: stop?.why ?? "", whole: [stop ? labelText(label) : "", eachPoint(snapshot)].filter(Boolean).join("："), tone: stop ? "no" : toneOf(label), harmful: stop !== null,
+    answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice || (NEXT_STEP[label] ?? ""),
   };
 }
 
@@ -112,10 +128,10 @@ export function titleOf(source: InvestigationSource): string {
 }
 
 export const WHY_STOPPED: Record<InterruptionReason, { title: string; detail: string }> = {
-  cancelled: { title: "你停下了这次核查", detail: "还没有结论。" },
-  "timed-out": { title: "查太久了，先停在这里", detail: "还没有结论，这次不算次数。换个时间再查一次。" },
-  "search-unavailable": { title: "没查成：搜索这会儿连不上", detail: "这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
-  "model-unavailable": { title: "没查成：核查服务这会儿没回应", detail: "这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
-  "material-unreadable": { title: "没读出你给的内容", detail: "图片看不清，或者链接要登录才能打开。把里面的文字直接贴进来再试，这次不算次数。" },
-  restarted: { title: "服务刚重启，这次没查完", detail: "还没有结论，这次不算次数，再查一次就好。" },
+  cancelled: { title: "已经停下", detail: "你停下了这次核查，还没有结论。" },
+  "timed-out": { title: "没查完", detail: "查太久了，先停在这里，还没有结论。这次不算次数，换个时间再查。" },
+  "search-unavailable": { title: "没查成", detail: "搜索这会儿连不上。这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
+  "model-unavailable": { title: "没查成", detail: "核查服务这会儿没回应。这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
+  "material-unreadable": { title: "没读出来", detail: "图片看不清，或者链接要登录才能打开。把里面的文字直接贴进来再试，这次不算次数。" },
+  restarted: { title: "没查完", detail: "服务刚重启，还没有结论。这次不算次数，再查一次就好。" },
 };

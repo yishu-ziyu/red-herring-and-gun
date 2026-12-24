@@ -27,6 +27,7 @@ export function Home() {
   const [busy, setBusy] = useState(false);
   const [quota, setQuota] = useState<Quota | null>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { loadQuota().then(setQuota, () => {}); }, []);
   useEffect(() => {
@@ -45,9 +46,12 @@ export function Home() {
   };
 
   const usedUp = quota?.enforced === true && quota.remaining <= 0;
-  const ready = (text.trim() || images.length) && !busy && !usedUp;
   const start = async () => {
-    if (!ready) return;
+    if (busy || usedUp) return;
+    if (!text.trim() && !images.length) {
+      box.current?.focus();
+      return setError(MOUSE ? "先把要查的话贴进框里，截图也行" : "先长按上面的框，把要查的话贴进来");
+    }
     if (images.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return setError("图片加起来超过 7MB 了，去掉一张或截小一点");
     setBusy(true);
     setError("");
@@ -65,17 +69,18 @@ export function Home() {
       <p className="mt-3 text-base text-soft">把收到的消息、截图或链接贴进来。我们打开网页逐点核对，每个判断都附上网页里的那句原话。</p>
 
       <form
-        className="mt-6 rounded-2xl border border-line bg-card p-3 transition-colors focus-within:border-ink/40 sm:p-4"
+        className="mt-6 rounded-2xl border border-edge bg-card p-3 transition-colors focus-within:border-ink sm:p-4"
         onSubmit={(event) => { event.preventDefault(); void start(); }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => { event.preventDefault(); add(event.dataTransfer.files); }}
       >
         <textarea
+          ref={box}
           aria-label="要查的内容"
           autoFocus={MOUSE}
           placeholder={MOUSE ? "粘贴到这里，截图也可以直接粘贴或拖进来" : "长按这里粘贴"}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => { setText(event.target.value); setError(""); }}
           onPaste={(event) => { if (add(event.clipboardData.files)) event.preventDefault(); }}
           onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void start(); }}
           className="block field-sizing-content max-h-[40vh] min-h-32 w-full resize-none bg-transparent px-1 text-base outline-none placeholder:text-soft"
@@ -92,14 +97,14 @@ export function Home() {
             ))}
           </ul>
         ) : null}
-        <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <Button look="quiet" className="-ml-1 px-2!" onClick={() => picker.current?.click()} disabled={images.length >= MAX_IMAGES}>
             <ImagePlus className="size-5" aria-hidden />加截图
           </Button>
           <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
-          <div className="flex items-center gap-3">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
             {quota?.enforced ? <span className="text-sm text-soft">{usedUp ? "今天的次数用完了，明天再来" : `今天还能查 ${quota.remaining} 次`}</span> : null}
-            <Button type="submit" look="primary" className="px-6" disabled={!ready} data-start>{busy ? "正在提交" : "查一下"}</Button>
+            <Button type="submit" look="primary" className="px-6" disabled={busy || usedUp} data-start>{busy ? "正在提交" : "查一下"}</Button>
           </div>
         </div>
       </form>
@@ -129,7 +134,7 @@ function Samples() {
                 <span className={cx("font-serif text-lg font-bold", TONE_TEXT[verdict.tone])}>{verdict.headline}</span>
                 <span>
                   <span className="line-clamp-2 text-base group-hover:underline">{messageOf(snapshot.originalClaim)}</span>
-                  <span className="mt-1 block text-sm text-soft">{verdict.under ? `${verdict.under}。` : ""}{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
+                  <span className="mt-1 block text-sm text-soft">{verdict.danger ? `${verdict.danger}。` : ""}{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
                 </span>
               </a>
             </li>

@@ -11,6 +11,8 @@
   --color-ink: #1f2022;
   --color-soft: #5f5c56;
   --color-line: #e5e0d8;
+  /* 输入框的边：要看得出哪里能写，比分隔线深，和纸底有 3:1。 */
+  --color-edge: #8d877c;
   --color-brand: #9e1b20;
   --color-brand-deep: #7f1418;
   --color-no: #a81f22;
@@ -19,28 +21,28 @@
   --color-open: #4b5058;
   /* 只用四档字号：说明、正文、小结、判断。 */
   --text-*: initial;
-  --text-sm: 0.875rem;
+  --text-sm: 0.9375rem;
   --text-sm--line-height: 1.6;
-  --text-base: 1rem;
-  --text-base--line-height: 1.75;
-  --text-lg: 1.25rem;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.7;
+  --text-lg: 1.3125rem;
   --text-lg--line-height: 1.6;
   --text-2xl: 2.5rem;
   --text-2xl--line-height: 1.2;
+  --animate-spin: spin 1s linear infinite;
   --animate-arrive: arrive 0.36s cubic-bezier(0.2, 0.7, 0.2, 1) both;
-  --animate-pulse-slow: breathe 1.6s ease-in-out infinite;
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 @keyframes arrive {
   from { opacity: 0; transform: translateY(6px); }
-}
-@keyframes breathe {
-  50% { opacity: 0.35; }
 }
 
 @layer base {
   html { background: var(--color-paper); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
-  body { overflow-wrap: anywhere; }
+  body { overflow-wrap: anywhere; text-wrap: pretty; }
   button, summary, [role="button"] { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   summary { list-style: none; }

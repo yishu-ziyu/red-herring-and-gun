@@ -45,11 +45,11 @@ export default function App() {
   const [history, setHistory] = useState(false);
   return (
     <>
-      <header className="mx-auto flex h-16 w-full max-w-[1120px] items-center justify-between px-4">
-        <a href="/" onClick={(event) => { event.preventDefault(); navigate({ view: "home" }); }} className="flex min-h-11 items-center gap-2 text-base font-semibold">
+      <header className="mx-auto flex min-h-16 w-full max-w-[1120px] flex-wrap items-center justify-between gap-x-2 px-4">
+        <a href="/" onClick={(event) => { event.preventDefault(); navigate({ view: "home" }); }} className="flex min-h-11 shrink-0 items-center gap-2 text-base font-semibold whitespace-nowrap">
           <img src="/mark.png" alt="" width={32} height={32} />红鲱鱼与枪
         </a>
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1">
           {route.view === "home" ? null : <Button look="quiet" onClick={() => navigate({ view: "home" })}>查另一段</Button>}
           {route.view === "share" ? null : <Button look="quiet" onClick={() => setHistory(true)}><Clock className="size-4" aria-hidden />查过的</Button>}
         </div>

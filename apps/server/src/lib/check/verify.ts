@@ -48,8 +48,11 @@ function wholeFrom(points: PointVerdict[]): LabelKey {
   if (labels.size === 1) return [...labels][0]!;
   const settled = [...labels].filter((l) => !["unresolved", "uncheckable", "opinion"].includes(l));
   if (!settled.length) return "unresolved";
-  // 有一点对、另一点查不清：不能说整段都对。
-  if (settled.every((l) => TRUEISH.has(l))) return labels.size > settled.length ? "unresolved" : "mostly-true";
+  if (settled.every((l) => TRUEISH.has(l))) {
+    // 有一点对、另一点查不清：不能说整段都对。事实没错、剩下的是看法：整段算看法。
+    if (labels.has("unresolved") || labels.has("uncheckable")) return "unresolved";
+    return labels.has("opinion") ? "opinion" : "mostly-true";
+  }
   return settled.length === 1 ? settled[0]! : "partly-true";
 }
 

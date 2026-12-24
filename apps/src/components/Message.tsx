@@ -34,8 +34,9 @@ export function Message({ text, points }: { text: string; points: PointView[] })
           {pieces.map((piece, i) =>
             piece.point ? (
               <a key={i} href={`#point-${piece.point.id}`} className={cx("rounded-sm underline decoration-2 underline-offset-4 transition-colors duration-500", TONE_MARK[toneOf(piece.point.label)])}>
-                {piece.text}
-                {numbered ? <sup className="ml-0.5 inline-block text-sm leading-none font-semibold">{piece.point.n}</sup> : null}
+                {numbered ? piece.text.slice(0, -1) : piece.text}
+                {/* 号跟着最后一个字，不单独掉到下一行。 */}
+                {numbered ? <span className="whitespace-nowrap">{piece.text.slice(-1)}<sup className="ml-0.5 inline-block text-sm leading-none font-semibold">{piece.point.n}</sup></span> : null}
               </a>
             ) : (
               <span key={i}>{piece.text}</span>
@@ -44,7 +45,7 @@ export function Message({ text, points }: { text: string; points: PointView[] })
         </div>
       </blockquote>
       {long ? (
-        <button type="button" className="min-h-11 text-sm text-soft hover:text-ink" onClick={() => setOpen(!open)}>
+        <button type="button" aria-expanded={open} className="min-h-11 text-sm text-ink underline decoration-edge underline-offset-4 hover:decoration-ink" onClick={() => setOpen(!open)}>
           {open ? "收起" : "看全文"}
         </button>
       ) : null}
