@@ -87,14 +87,14 @@ function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Page[]
 
 /**
  * 整段的判断。平时听模型的，它看得到整段话的轻重；三种情况改用各点推出来的：
- * 有一个主要的点不是模型原来那个判断（被退回，或本来就不是事实）；主要的点里有真有假；整段的标签没有原句撑着。
+ * 有一个主要的点不是模型原来那个判断（被退回，或本来就不是事实）；主要的点里有错的、也有不全错的；整段的标签没有原句撑着。
  */
 function wholeLabel(verdicts: PointVerdict[], draftedLabel: (v: PointVerdict) => LabelKey | undefined, draft: Draft): LabelKey {
   const derived = wholeFrom(verdicts);
   const main = verdicts.filter((v) => v.point.main);
   const asDrafted = main.length > 0 && main.every((v) => v.point.kind === "fact" && draftedLabel(v) === v.label);
-  const trueAndFalse = main.some((v) => TRUEISH.has(v.label)) && main.some((v) => v.label === "false");
-  if (!asDrafted || trueAndFalse) return derived;
+  const mixed = main.some((v) => v.label === "false") && main.some((v) => v.label !== "false");
+  if (!asDrafted || mixed) return derived;
   return backed(draft.label, main.flatMap((v) => v.evidence)) ? draft.label : derived;
 }
 
