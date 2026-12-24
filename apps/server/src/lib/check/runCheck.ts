@@ -6,7 +6,7 @@ import type { InvestigationSnapshotV1 } from "../../../../shared/investigation/s
 import type { ExecutionBudget } from "../executionBudget.js";
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
-import { settle, settleWithoutSearch } from "./settle.js";
+import { verdictWithoutSearch, verifyDraft } from "./verify.js";
 import { toSnapshot, type CheckState } from "./snapshot.js";
 import type { Page, Verdict } from "./types.js";
 import { understand, wholeMessageAsPoint } from "./understand.js";
@@ -22,6 +22,8 @@ type CheckInput = ExecutionBudget & {
   material?: string;
   /** 原话里的链接打开后的正文：是被核查的东西，不能拿来证明它自己。 */
   intake?: Page[];
+  /** 有一部分没读出来时，页面上要写明的那句话。 */
+  notice?: string;
   env: Record<string, string>;
   recorder?: RunRecorder;
   onSnapshot?: (snapshot: InvestigationSnapshotV1) => void;
@@ -29,11 +31,11 @@ type CheckInput = ExecutionBudget & {
 
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 
-export async function runCheck(input: CheckInput): Promise<{ snapshot: InvestigationSnapshotV1; verdict: Verdict }> {
+export async function runCheck(input: CheckInput): Promise<InvestigationSnapshotV1> {
   const { message, recorder } = input;
   const material = input.material ?? message;
   const ctx = { env: input.env, signal: input.signal, deadlineMs: input.deadlineMs };
-  const state: CheckState = { message, phase: "received", points: [], pages: [], intake: input.intake };
+  const state: CheckState = { message, phase: "received", points: [], pages: [], intake: input.intake, notice: input.notice };
   const publish = (change: Partial<CheckState>) => {
     input.signal?.throwIfAborted();
     Object.assign(state, change);
@@ -42,7 +44,7 @@ export async function runCheck(input: CheckInput): Promise<{ snapshot: Investiga
     return snapshot;
   };
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
-  const finish = (verdict: Verdict) => ({ snapshot: publish({ phase: "complete", verdict }), verdict });
+  const finish = (verdict: Verdict) => publish({ phase: "complete", verdict });
   const keep = (page: Page) => {
     page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt } });
     publish({ pages: [...state.pages, page] });
@@ -61,7 +63,7 @@ export async function runCheck(input: CheckInput): Promise<{ snapshot: Investiga
   });
   note("understand", { points, queries });
   publish({ phase: "decomposed", points });
-  if (!queries.length) return finish(settleWithoutSearch(points));
+  if (!queries.length) return finish(verdictWithoutSearch(points));
 
   const focus = points.map((p) => p.claim);
   publish({ phase: "investigating" });
@@ -70,7 +72,7 @@ export async function runCheck(input: CheckInput): Promise<{ snapshot: Investiga
   const judge = async () => {
     const draft = await weigh(material, points, state.pages, today(), ctx);
     note("weigh", draft);
-    return settle(points, state.pages, draft);
+    return verifyDraft(points, state.pages, draft);
   };
   let verdict = await judge();
   // 判断下了、原句却对不上网页：多半是抄错，让它重抄一次。

@@ -13,6 +13,7 @@ export type CheckState = {
   pages: Page[];
   verdict?: Verdict;
   intake?: Page[];
+  notice?: string;
 };
 
 const ROLE = { supports: "support", refutes: "contradict", background: "context-only" } as const;
@@ -58,6 +59,7 @@ export function toSnapshot(state: CheckState): InvestigationSnapshotV1 {
   return {
     schemaVersion: 1, method: CHECK_METHOD, originalClaim: message, phase, claims, conflicts: [],
     sources: [...(state.intake ?? []).map((p) => toSource(p, true)), ...pages.map((p) => toSource(p, false))],
+    ...(state.notice ? { notice: state.notice } : {}),
     ...(verdict ? {
       conclusion: {
         directAnswer: verdict.answer, judgment: labelToJudgment(verdict.label), label: verdict.label, reason: verdict.answer,

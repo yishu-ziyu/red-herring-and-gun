@@ -99,7 +99,7 @@ export function createHandlers(env: Record<string, string>) {
   const events = guarded(async (req, res) => {
     const run = ownedRun(req, res);
     if (!run) return;
-    const after = Number(req.query.afterEvent ?? req.headers["last-event-id"] ?? 0);
+    const after = Number(req.headers["last-event-id"] ?? req.query.afterEvent ?? 0);
     if (!Number.isSafeInteger(after) || after < 0 || after > run.lastEventSeq) return sendJson(res, 400, { message: "事件位置不对" });
     // Bound each SQLite read; live arrivals during replay stay in the journal, not another queue.
     let cursor = after;

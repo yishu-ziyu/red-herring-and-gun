@@ -79,5 +79,6 @@ export async function understand(message: string, today: string, ctx: ExecutionB
   if (!points.length) return wholeMessageAsPoint(message);
   if (!points.some((p) => p.main)) points[0]!.main = true;
   const queries = [...new Set((output.queries as string[]).map((q) => q.trim()).filter(Boolean))].slice(0, MAX_QUERIES);
-  return { points, queries: queries.length || points.every((p) => p.kind === "opinion" || p.kind === "private") ? queries : points.map((p) => p.claim.slice(0, 60)) };
+  if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { points, queries: [] };
+  return { points, queries: queries.length ? queries : points.map((p) => p.claim.slice(0, 60)) };
 }

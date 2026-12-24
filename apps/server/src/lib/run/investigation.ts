@@ -1,5 +1,5 @@
 /**
- * 一次调查的执行（请求通过校验、run 建好之后）：读材料 → 核查 → 结局 → RunService.settle 落终态。
+ * 一次调查的执行（请求通过校验、run 建好之后）：读材料 → 核查 → 结局 → RunService.end 落终态。
  *
  * 不认识 SSE：订阅者来去不影响执行，取消是 run 自己的操作。
  */
@@ -47,28 +47,24 @@ async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, { ru
   const cancelled = runs.signalFor(runId);
   const deadlineMs = Date.now() + totalTimeoutMs;
   let message = claim;
-  let snapshot: InvestigationSnapshotV1 | undefined;
   try {
     const recorder = createRunRecorder(runId);
     recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim }) });
     runs.advance(runId, "extracting");
-    await withExecutionBudget(async (signal) => {
+    const snapshot = await withExecutionBudget(async (signal) => {
       const read = await readMaterial(claim, images, { env, signal, deadlineMs });
       message = read.message;
-      await runCheck({
-        message, material: read.material, intake: read.pages, env, signal, deadlineMs, recorder,
-        onSnapshot: (next) => {
-          snapshot = read.notice ? { ...next, notice: read.notice } : next;
-          runs.emitSnapshot(runId, snapshot);
-        },
+      return runCheck({
+        message, material: read.material, intake: read.pages, notice: read.notice, env, signal, deadlineMs, recorder,
+        onSnapshot: (progress) => runs.emitSnapshot(runId, progress),
       });
     }, { signal: cancelled ?? undefined, timeoutMs: totalTimeoutMs, label: "整体核查" });
     recorder.assertHealthy();
     return { outcome: "completed", message, snapshot };
   } catch (error) {
-    if (cancelled?.aborted) return { outcome: "cancelled", message, snapshot, reason: "cancelled" };
+    if (cancelled?.aborted) return { outcome: "cancelled", message, reason: "cancelled" };
     const reason = reasonOf(error);
     console.error(`[run] ${reason} runId=${runId}`, error);
-    return { outcome: reason === "timed-out" ? "timed-out" : "server-error", message, snapshot, reason };
+    return { outcome: reason === "timed-out" ? "timed-out" : "server-error", message, reason };
   }
 }
