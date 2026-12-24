@@ -87,12 +87,13 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
   const failed = verdicts.filter((v) => v.point.main && v.label === "unresolved" && (draftedLabel(v) ?? "unresolved") !== "unresolved");
-  // 退回查不清时，模型写的那几句话也跟着作废。
-  const keepWords = label !== "unresolved" || draft.label === "unresolved";
+  // 退回查不清时，模型写的那几句话也跟着作废。没发生的事，模型却当真的写，也作废。
+  const keepWords = draft.label === "unresolved" || (label !== "unresolved" && !(label === "uncheckable" && TRUEISH.has(draft.label)));
+  const fallback = label === "uncheckable" ? NOT_FACT.forecast.reason : UNSETTLED_ANSWER;
   const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
   return {
     label,
-    answer: ((keepWords ? draft.answer : UNSETTLED_ANSWER) || verdicts[0]!.reason).trim(),
+    answer: ((keepWords ? draft.answer : fallback) || verdicts[0]!.reason).trim(),
     twist: hasTwist ? draft.twist.trim() : "",
     advice: keepWords ? draft.advice.trim() : "",
     points: verdicts,

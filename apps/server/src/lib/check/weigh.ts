@@ -63,6 +63,7 @@ const system = `有人收到一段话，想知道能不能信。你对着查到�
 - 发布规定的机构、法规原文、做研究的机构，分量最重；引用它们的报道其次；没写出处的文章最轻。几页互相转载，只算一份。
 - 规定以最新的为准。拿旧事、旧图当成刚发生的事，这一点就不属实。
 - 没有材料直接回答，就是 unresolved。没搜到不等于假。
+- 标了“预测”的点还没发生，谁也证实不了：材料能说明它不可能，判 false；其余都判 unresolved。answer 和 advice 写谁预测了什么、有多大把握，不当成一定会发生。
 
 每点的 label：
 true 主要意思对；mostly-true 大意对，没提例外、条件，或细节有出入；partly-true 有对有错；exaggerated 有这回事，但原话自己把程度、范围、后果或把握说大了；false 主要意思不对；disputed 分量相当的来源互相矛盾；unresolved 材料不够。
@@ -87,7 +88,7 @@ const sentence = (text = "") => { const t = text.trim(); return t && !/[。！�
 export async function weigh(message: string, points: Point[], pages: Page[], today: string, lostQuotes: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Draft> {
   // S1 是 pages 的第一页，verify.ts 照这个编号找回网页。
   const pageTexts = pages.map((p, i) => `【S${i + 1}】${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
-  const asked = points.map((p) => `${p.id}${p.main ? "（主要）" : ""}：${p.claim}`).join("\n");
+  const asked = points.map((p) => `${p.id}${p.main ? "（主要）" : ""}${p.kind === "forecast" ? "（预测）" : ""}：${p.claim}`).join("\n");
   const draft = await callJson<Partial<Draft> & Pick<Draft, "label" | "answer">>({
     step: "weigh", system, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 12000,
     user: `今天是 ${today}。\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${lostQuotes.length ? `\n\n上一次抄的这几句，在材料里找不到。重新判，quote 要从材料里一字不差地抄：\n${lostQuotes.join("\n")}` : ""}`,
