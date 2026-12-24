@@ -15,7 +15,7 @@ export const TONE_MARK: Record<Tone, string> = {
 /** 旧版把读图结果、追问说明拼在原话后面。 */
 export function messageOf(originalClaim: string): string {
   const own = originalClaim.split("【用户上传材料的真实工具预处理结果】")[0]!.split("（同一条核查的追问")[0]!.trim();
-  return own.startsWith("请核查用户上传的") ? "（一张图片）" : own;
+  return !own || own.startsWith("请核查用户上传的") ? "（图片）" : own;
 }
 
 export function dayOf(value: string | number | undefined): string {

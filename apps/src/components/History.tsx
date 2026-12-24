@@ -55,7 +55,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
                 onClick={(event) => { event.preventDefault(); onClose(); navigate({ view: "check", id: row.runId }); }}
                 className="min-w-0 flex-1 py-4 hover:underline"
               >
-                <span className="line-clamp-2 text-base">{messageOf(row.claim) || "（一张图片）"}</span>
+                <span className="line-clamp-2 text-base">{messageOf(row.claim)}</span>
                 <span className="text-sm text-soft">
                   {row.label && row.status === "completed" ? <b className={cx("mr-2", TONE_TEXT[row.warning ? "no" : toneOf(row.label)])}>{row.warning || labelText(row.label)}</b> : null}
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}

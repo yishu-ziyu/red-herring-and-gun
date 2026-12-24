@@ -1,7 +1,6 @@
 /** 第四步：程序核对模型的草稿。引文要在网页里逐字找得到，标签要有对应方向的引文撑着，否则退回查不清。 */
 import type { LabelKey } from "../../../../shared/domain/labels.js";
 import { verbatimQuote } from "../../../../shared/investigation/quote.js";
-import { bigrams, splitSentences } from "./passage.js";
 import type { Evidence, Page, Point, PointVerdict, Verdict } from "./types.js";
 import type { Draft } from "./weigh.js";
 
@@ -10,22 +9,6 @@ const NOT_FACT: Record<Exclude<Point["kind"], "fact">, { label: LabelKey; reason
   forecast: { label: "uncheckable", reason: "还没发生的事，现在没人能证实。" },
   private: { label: "uncheckable", reason: "没有公开记录，网上查不到。" },
 };
-
-/** 模型偶尔抄错一两个字：换成网页里最像的那一句原文；不够像就不要。 */
-function closestSentence(quote: string, page: Page): string {
-  const want = bigrams(quote);
-  if (want.size < 6) return "";
-  let best = "";
-  let score = 0;
-  for (const sentence of splitSentences(page.passage)) {
-    const have = bigrams(sentence);
-    let shared = 0;
-    for (const g of want) if (have.has(g)) shared += 1;
-    const dice = (2 * shared) / (want.size + have.size);
-    if (dice > score) { score = dice; best = sentence; }
-  }
-  return score >= 0.85 ? verbatimQuote(best, page.text) : "";
-}
 
 const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
   const supports = evidence.some((e) => e.stance === "supports");
@@ -61,13 +44,13 @@ const UNSETTLED_ANSWER = "找到的公开资料没有直接回答这件事，现
 
 type DraftPoint = Draft["points"][number];
 
-/** 模型抄来的句子，只留下在网页里真找得到的。source 形如 S1，是 pages 的第几页。 */
+/** 模型抄来的句子，只留下在网页里逐字找得到的。差一个“未”字意思就反了，所以不拿相近的句子顶替。source 形如 S1，是 pages 的第几页。 */
 function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Page[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
     const page = pages[Number(/\d+/.exec(item.source)?.[0] ?? 0) - 1];
     if (!page) continue;
-    const quote = verbatimQuote(item.quote, page.text, point.claim) || closestSentence(item.quote, page);
+    const quote = verbatimQuote(item.quote, page.text, point.claim);
     if (!quote || evidence.some((e) => e.quote === quote)) continue;
     evidence.push({ page, quote, stance: item.stance === "supports" || item.stance === "refutes" ? item.stance : "background" });
   }

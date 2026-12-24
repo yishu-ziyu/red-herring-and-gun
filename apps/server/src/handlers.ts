@@ -139,13 +139,21 @@ export function createHandlers(env: Record<string, string>) {
   const create = guarded((req, res) => {
     const body = (req.body ?? {}) as Record<string, unknown>;
     // 请求体里叫 claim（不能改名，页面和老请求都这么发）；进来以后一律叫 message，claim 只指其中一点。
-    const message = typeof body.claim === "string" ? body.claim.trim() : "";
-    const images = imagesOf(body.images);
+    let message = typeof body.claim === "string" ? body.claim.trim() : "";
+    let images = imagesOf(body.images);
+    // 再查一次：用那次收到的原文和原图。页面上的原话可能是图里读出来的字，或者链接里文章的标题，拿它去查就变了。
+    if (typeof body.again === "string") {
+      const earlier = runs.get(body.again);
+      const input = earlier?.ownerHash && earlier.ownerHash === guestFromRequest(req)?.ownerHash ? runs.getInput(earlier.runId) : null;
+      if (!input) return sendJson(res, 404, { message: "找不到那一次贴的内容了，回首页重新贴一遍" });
+      message = input.claim.trim();
+      images = imagesOf(input.intake?.images?.map((image) => image.dataUrl));
+    }
     if (!message && !images.length) return sendJson(res, 400, { message: "先贴一段话或一张图" });
     if (message.length > MAX_MESSAGE_CHARS) return sendJson(res, 400, { message: `太长了，一次最多 ${MAX_MESSAGE_CHARS} 字。挑最想查的那一段贴进来。` });
     const clientRequestId = typeof body.clientRequestId === "string" ? body.clientRequestId.trim() : "";
     if (!clientRequestId || clientRequestId.length > 120) return sendJson(res, 400, { message: "请求缺少编号，刷新页面再试" });
-    const fresh = body.fresh === true;
+    const fresh = body.fresh === true || typeof body.again === "string";
 
     const ownerHash = ensureGuest(req, res).ownerHash;
     const inputHash = hashRunInput(message, { images, fresh });

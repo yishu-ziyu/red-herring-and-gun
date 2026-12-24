@@ -1,7 +1,7 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话先出现，结论长在它旁边。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { Check as Tick, ChevronDown, Copy, Link2, LoaderCircle, RotateCcw } from "lucide-react";
-import { createShare, isOver, startCheck, stopCheck, type Run, type Snapshot } from "@/lib/api";
+import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
 import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { navigate } from "@/lib/route";
 import { Message } from "./Message";
@@ -31,7 +31,7 @@ export function CheckPage({ snapshot, run }: { snapshot: Snapshot; run?: Run }) 
         {snapshot.notice ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
       </div>
       <div className="flex max-w-[680px] min-w-0 flex-col gap-8">
-        {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} text={text} /> : <Progress snapshot={snapshot} points={points} run={run} />}
+        {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} run={run!} /> : <Progress snapshot={snapshot} points={points} run={run} />}
       </div>
     </main>
   );
@@ -135,7 +135,7 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
         <p className="pt-4">
           {day ? `${day}${snapshot.reusedFrom ? "查过这段话，这是那次的结果。" : "查的。"}` : ""}判断由 AI 对着网页写出，可能出错；原句由程序逐字核对过。要紧的事，点开原文自己看一眼。
         </p>
-        {snapshot.reusedFrom && run ? <Again text={messageOf(snapshot.originalClaim)} label="重新查一次" /> : null}
+        {snapshot.reusedFrom && run ? <Again run={run} label="重新查一次" /> : null}
       </footer>
     </>
   );
@@ -197,7 +197,7 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   );
 }
 
-function Stopped({ snapshot, text }: { snapshot: Snapshot; text: string }) {
+function Stopped({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
   const why = WHY_STOPPED[snapshot.interruptionReason ?? "restarted"];
   const read = openedPages(snapshot);
   return (
@@ -205,20 +205,20 @@ function Stopped({ snapshot, text }: { snapshot: Snapshot; text: string }) {
       <section data-stopped>
         <h1 className="font-serif text-2xl font-bold text-open">{why.title}</h1>
         <p className="mt-3 text-lg">{why.detail}</p>
-        <Again text={text} label="再查一次" look="dark" />
+        <Again run={run} label="再查一次" look="dark" />
       </section>
       {read.length ? <Opened title={`停下之前打开过 ${read.length} 个网页`} pages={read} /> : null}
     </>
   );
 }
 
-function Again({ text, label, look }: { text: string; label: string; look?: "dark" }) {
+function Again({ run, label, look }: { run: Run; label: string; look?: "dark" }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true);
     try {
-      navigate({ view: "check", id: (await startCheck(text, [], true)).runId });
+      navigate({ view: "check", id: (await checkAgain(run.runId)).runId });
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
