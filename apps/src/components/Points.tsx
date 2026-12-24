@@ -40,9 +40,7 @@ function FromPage({ quotes, sayRole }: { quotes: Quote[]; sayRole: boolean }) {
     <li className={cx("border-l-2 pl-4", RULE[role])}>
       <p className={sayRole ? cx("text-sm font-semibold", ROLE_TEXT[role]) : "sr-only"}>{ROLE[role]}</p>
       {quotes.map((quote) => (
-        <div key={quote.text} data-quote data-role={role} className="not-first:mt-2">
-          <blockquote className="text-base whitespace-pre-line">{wide ? <Around quote={quote} /> : `“${quote.text}”`}</blockquote>
-        </div>
+        <blockquote key={quote.text} data-quote data-role={role} className="text-base whitespace-pre-line not-first:mt-2">{wide ? <Around quote={quote} /> : `“${quote.text}”`}</blockquote>
       ))}
       <div className="flex flex-wrap items-center gap-x-4 text-sm text-soft">
         <a href={href} target="_blank" rel="noreferrer" className="inline-flex min-h-11 min-w-11 items-center gap-1 font-medium text-ink underline decoration-edge underline-offset-4 hover:decoration-ink">
