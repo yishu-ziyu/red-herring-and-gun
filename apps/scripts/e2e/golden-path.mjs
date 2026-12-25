@@ -27,7 +27,11 @@ const record = (name, pass, detail = "") => {
 
 const viewport = { width: 1280, height: 800 };
 const browser = await chromium.launch(process.env.E2E_CHROMIUM ? { executablePath: process.env.E2E_CHROMIUM, args: ["--no-sandbox"] } : {});
-const context = await browser.newContext({ viewport, recordVideo: { dir: out, size: viewport }, permissions: ["clipboard-read", "clipboard-write"] });
+const context = await browser.newContext({
+  viewport,
+  recordVideo: process.env.E2E_VIDEO === "1" ? { dir: out, size: viewport } : undefined,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
 const page = await context.newPage();
 let posts = 0;
 const pageErrors = [];
