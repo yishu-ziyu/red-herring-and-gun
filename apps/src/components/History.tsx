@@ -1,6 +1,6 @@
 /** 查过的：只存着这个浏览器自己发起的。 */
 import { useEffect, useRef, useState } from "react";
-import { Trash2, X } from "lucide-react";
+import { History as Clock, Trash2, X } from "lucide-react";
 import { labelText } from "@shared/domain/labels";
 import { deleteRun, isOver, loadHistory, type HistoryRow } from "@/lib/api";
 import { dayOf, messageOf, TONE_TEXT, toneOf } from "@/lib/present";
@@ -38,24 +38,24 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
       aria-label="查过的"
       onClose={onClose}
       onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-      className="m-0 ml-auto h-dvh max-h-none w-full max-w-md bg-paper text-ink open:animate-arrive"
+      className="m-0 ml-auto h-dvh max-h-none w-full max-w-[420px] bg-paper shadow-2xl text-ink open:animate-arrive"
     >
       <div className="flex min-h-full flex-col px-4 pb-8 sm:px-6">
         <div className="sticky top-0 flex h-16 items-center justify-between bg-paper">
-          <h2 className="font-serif text-lg font-semibold">查过的</h2>
+          <h2 className="text-lg font-semibold">查过的</h2>
           <button type="button" aria-label="关闭" onClick={onClose} className="-mr-2 grid size-11 place-items-center rounded-[10px] hover:bg-ink/5"><X className="size-5" aria-hidden /></button>
         </div>
         {error ? <Problem>{error}</Problem> : null}
-        {rows && !rows.length ? <p className="text-base text-soft">还没有。查过的会存在这里，只有这个浏览器看得到。</p> : null}
+        {rows && !rows.length ? <div className="mt-20 text-center"><Clock className="mx-auto mb-4 size-7 text-soft" aria-hidden /><p className="font-medium">还没有核查记录</p><p className="mt-1 text-sm text-soft">查过的内容仅在这个浏览器可见。</p></div> : null}
         <ul>
           {rows?.map((row) => (
             <li key={row.runId} className="flex items-start gap-2 border-t border-line">
               <a
                 href={hrefOf({ view: "check", id: row.runId })}
                 onClick={(event) => { event.preventDefault(); onClose(); navigate({ view: "check", id: row.runId }); }}
-                className="min-w-0 flex-1 py-4 hover:underline"
+                className="min-w-0 flex-1 py-5 hover:text-brand"
               >
-                <span className="line-clamp-2 text-base">{messageOf(row.claim)}</span>
+                <span className="mb-1 line-clamp-2 text-base font-medium">{messageOf(row.claim)}</span>
                 <span className="text-sm text-soft">
                   {row.label && row.status === "completed" ? <b className={cx("mr-2", TONE_TEXT[row.warning ? "no" : toneOf(row.label)])}>{row.warning || labelText(row.label)}</b> : null}
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}

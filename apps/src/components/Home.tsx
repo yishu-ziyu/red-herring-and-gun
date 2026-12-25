@@ -1,6 +1,6 @@
 /** 首页：贴进来，开始查。下面是真查过的例子，点开就能看，不用等。 */
 import { useEffect, useRef, useState } from "react";
-import { ImagePlus, X } from "lucide-react";
+import { ArrowUpRight, ImagePlus, X } from "lucide-react";
 import { loadQuota, loadSamples, startCheck, type Quota, type Sample } from "@/lib/api";
 import { dayOf, messageOf, TONE_TEXT, verdictOf } from "@/lib/present";
 import { hrefOf, navigate } from "@/lib/route";
@@ -64,12 +64,12 @@ export function Home() {
   };
 
   return (
-    <main className="mx-auto w-full max-w-[720px] px-4 pt-8 pb-20 sm:pt-16">
-      <h1 className="font-serif text-2xl font-bold">这段话<span className="text-brand">能信</span>吗？</h1>
-      <p className="mt-3 text-base text-soft">把收到的消息、截图或链接贴进来。我们打开网页逐点核对，每个判断都附上网页里的那句原话。</p>
+    <main className="mx-auto w-full max-w-[752px] px-4 pt-10 pb-20 sm:pt-16">
+      <h1 className="text-[clamp(1.9rem,5vw,2.55rem)] leading-tight font-bold tracking-tight">这段话能信吗<span className="text-brand">？</span></h1>
+      <p className="mt-3 text-base text-soft">贴一段消息、链接或截图，逐条核对说法，找到原文出处。</p>
 
       <form
-        className="mt-6 rounded-2xl border border-edge bg-card p-3 transition-colors focus-within:border-ink sm:p-4"
+        className="mt-6 rounded-2xl border border-edge bg-card p-3 shadow-[0_5px_22px_#39271508] transition-colors focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/6 sm:p-4"
         onSubmit={(event) => { event.preventDefault(); void start(); }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => { event.preventDefault(); add(event.dataTransfer.files); }}
@@ -120,8 +120,8 @@ function Samples() {
   if (!samples.length) return null;
   return (
     <section className="mt-12">
-      <h2 className="text-sm text-soft">这些是真查过的，点开看完整核对</h2>
-      <ul className="mt-2">
+      <h2 className="flex items-center gap-2 text-base font-semibold"><span aria-hidden className="h-4 w-1 bg-brand" />核查选读</h2>
+      <ul className="mt-3 border-b border-line">
         {samples.map(({ id, snapshot }) => {
           const verdict = verdictOf(snapshot);
           return verdict ? (
@@ -129,13 +129,15 @@ function Samples() {
               <a
                 href={hrefOf({ view: "sample", id })}
                 onClick={(event) => { if (!event.metaKey && !event.ctrlKey) { event.preventDefault(); navigate({ view: "sample", id }); } }}
-                className="group grid gap-x-4 py-4 sm:grid-cols-[6rem_1fr]"
+                className="group grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1.5 py-5"
               >
-                <span className={cx("font-serif text-lg font-bold", TONE_TEXT[verdict.tone])}>{verdict.headline}</span>
-                <span>
-                  <span className="line-clamp-2 text-base group-hover:underline">{messageOf(snapshot.originalClaim)}</span>
-                  <span className="mt-1 block text-sm text-soft">{verdict.danger ? `${verdict.danger}。` : ""}{verdict.answer}{snapshot.checkedAt ? `（${dayOf(snapshot.checkedAt)}查）` : ""}</span>
+                <span className="col-span-full flex flex-wrap items-center gap-x-3 text-sm">
+                  <span className={cx("font-semibold", TONE_TEXT[verdict.tone])}>{verdict.headline}</span>
+                  <span className="text-soft tabular-nums">{dayOf(snapshot.checkedAt)}</span>
                 </span>
+                <span className="line-clamp-2 text-base font-semibold group-hover:text-brand sm:text-[18px]">{messageOf(snapshot.originalClaim)}</span>
+                <ArrowUpRight className="mt-1 size-4 text-soft group-hover:text-brand" aria-hidden />
+                <span className="col-span-full text-sm text-soft">{verdict.danger ? `${verdict.danger}。` : ""}{verdict.answer}</span>
               </a>
             </li>
           ) : null;

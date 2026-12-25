@@ -45,16 +45,17 @@ export default function App() {
   const [history, setHistory] = useState(false);
   return (
     <>
-      <header className="mx-auto flex min-h-16 w-full max-w-[1120px] flex-wrap items-center justify-between gap-x-2 px-4">
-        <a href="/" onClick={(event) => { event.preventDefault(); navigate({ view: "home" }); }} className="flex min-h-11 shrink-0 items-center gap-2 text-base font-semibold whitespace-nowrap">
-          <img src="/mark.png" alt="" width={32} height={32} />红鲱鱼与枪
+      <header className="mx-auto flex min-h-16 w-[calc(100%-2rem)] max-w-[1088px] flex-wrap items-center justify-between gap-x-1 border-b border-line sm:min-h-19">
+        <a href="/" onClick={(event) => { event.preventDefault(); navigate({ view: "home" }); }} className="flex min-h-11 shrink-0 items-center gap-2 text-base font-bold tracking-[.045em] whitespace-nowrap sm:text-[18px]">
+          <img src="/mark.png" alt="" width={34} height={34} />红鲱鱼与枪<span className="ml-2 hidden border-l border-line pl-4 text-sm font-normal tracking-[.12em] text-soft sm:inline">事实核查</span>
         </a>
-        <div className="ml-auto flex flex-wrap items-center gap-1">
-          {route.view === "home" ? null : <Button look="quiet" onClick={() => navigate({ view: "home" })}>查另一段</Button>}
+        <div className="ml-auto flex flex-wrap items-center gap-1 [&_button]:px-2 sm:[&_button]:px-3">
+          {route.view === "home" ? null : <Button look="quiet" onClick={() => navigate({ view: "home" })}>新核查</Button>}
           {route.view === "share" ? null : <Button look="quiet" onClick={() => setHistory(true)}><Clock className="size-4" aria-hidden />查过的</Button>}
         </div>
       </header>
       {route.view === "home" ? <Home /> : null}
+      {route.view !== "home" && !loaded ? <p role="status" className="mx-auto max-w-[752px] px-4 py-12 text-sm text-soft">正在读取核查记录…</p> : null}
       {loaded && "error" in loaded ? (
         <main className="mx-auto flex max-w-[720px] flex-col items-start gap-4 px-4 pt-10">
           <Problem>{loaded.error}</Problem>

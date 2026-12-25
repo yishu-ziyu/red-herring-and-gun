@@ -1,37 +1,47 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话先出现，结论长在它旁边。 */
 import { useEffect, useState, type ReactNode } from "react";
-import { Check as Tick, ChevronDown, Copy, Link2, LoaderCircle, RotateCcw } from "lucide-react";
+import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Link2, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
 import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
 import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { navigate } from "@/lib/route";
-import { Message } from "./Message";
+import { LONG_MESSAGE, Message } from "./Message";
+import "./report.css";
 import { PageList } from "./Pages";
 import { Point } from "./Points";
 import { Button, cx, Problem } from "./ui";
 
-/** 电脑上左边一直是原话，右边是结论和依据，点原话里标的号就跳到那一点；手机上从上到下排。 */
+const STATUS_ICON = { yes: CircleCheck, half: CircleAlert, no: CircleX, open: CircleHelp };
+
+function interruption(snapshot: Snapshot, run?: Run) {
+  if (snapshot.interruptionReason) return WHY_STOPPED[snapshot.interruptionReason];
+  if (run?.status === "cancelled") return WHY_STOPPED.cancelled;
+  return { title: "没查完", detail: "这次核查中断了，还没有结论。" };
+}
 export function CheckPage({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   const points = pointsOf(snapshot);
   const verdict = verdictOf(snapshot);
   const over = !run || isOver(run.status);
   const text = messageOf(snapshot.originalClaim);
-  const now = !over ? STEPS[stepOf(snapshot)] : verdict ? verdict.headline : WHY_STOPPED[snapshot.interruptionReason ?? "restarted"].title;
+  const compare = text.length > LONG_MESSAGE || (points.length > 1 && text.length >= 64);
+  const now = over ? verdict?.headline ?? interruption(snapshot, run).title
+    : run.status === "cancelling" ? "正在停止" : STEPS[stepOf(snapshot)];
   useEffect(() => {
     document.title = `${now} · 红鲱鱼与枪`;
     return () => { document.title = "红鲱鱼与枪"; };
   }, [now]);
   return (
     <main
-      className="mx-auto grid w-full max-w-[720px] gap-8 px-4 pt-4 pb-20 lg:max-w-[1120px] lg:grid-cols-[22rem_minmax(0,1fr)] lg:gap-x-14 lg:pt-8"
+      className={cx("report mx-auto grid w-full max-w-[752px] grid-cols-1 gap-8 px-4 pt-4 pb-20 lg:pt-8",
+        compare && "lg:max-w-[1120px] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-x-14")}
       data-phase={over ? (verdict ? "complete" : "interrupted") : snapshot.phase}
     >
       <p role="status" className="sr-only">{now}</p>
-      <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto">
+      <div className={cx("flex min-w-0 flex-col gap-4", compare && "lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-3")}>
         <Message text={text} points={points} />
         {snapshot.notice ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
       </div>
-      <div className="flex max-w-[680px] min-w-0 flex-col gap-8">
-        {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} run={run!} /> : <Progress snapshot={snapshot} points={points} run={run} />}
+      <div className="flex min-w-0 flex-col gap-8">
+        {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress snapshot={snapshot} points={points} run={run} />}
       </div>
     </main>
   );
@@ -47,16 +57,28 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
   const seconds = useSeconds(run.createdAt);
   const step = stepOf(snapshot);
   const sites = [...new Set(read.map(siteOf))];
-  const found = [points.length ? `要查 ${points.length} 点` : "", read.length ? `读到 ${read.length} 个：${sites.slice(-3).join("、")}${sites.length > 3 ? "等" : ""}` : "", ""];
+  const found = [points.length ? `要查 ${points.length} 点` : "", read.length ? `已打开 ${read.length} 个网页，来自${sites.slice(-3).join("、")}${sites.length > 3 ? "等" : ""}` : ""];
+  const [requested, setRequested] = useState(false);
+  const stopping = requested || run.status === "cancelling";
+  const stop = async () => {
+    setError("");
+    setRequested(true);
+    try {
+      await stopCheck(run.runId);
+    } catch (e) {
+      setError((e as Error).message);
+      setRequested(false);
+    }
+  };
   return (
     <>
       <section>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-[1_1_14rem]">
-            <h1 className="font-serif text-lg font-semibold">{run.status === "cancelling" ? "正在停" : `正在查，第 ${step + 1} 步，共 3 步`}</h1>
-            <p className="text-sm text-soft tabular-nums">已经查了 {seconds} 秒。离开这一页也会接着查，结果在“查过的”里。</p>
+            <h1 className="text-lg font-semibold">{stopping ? "正在停止" : `正在查，第 ${step + 1} 步，共 3 步`}</h1>
+            <p className="mt-1 text-sm text-soft tabular-nums">已用 {seconds} 秒。{stopping ? "" : "离开这一页也会接着查，结果在“查过的”里。"}</p>
           </div>
-          <Button disabled={run.status === "cancelling"} onClick={() => stopCheck(run.runId).catch((e: Error) => setError(e.message))}>停止</Button>
+          <Button disabled={stopping} onClick={stop}>停止</Button>
         </div>
         <ol className="mt-5 flex flex-col gap-4">
           {STEPS.map((name, i) => (
@@ -73,9 +95,17 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
         </ol>
         {error ? <div className="mt-4"><Problem>{error}</Problem></div> : null}
       </section>
+      <WorkSoFar points={points} read={read} />
+    </>
+  );
+}
+
+function WorkSoFar({ points, read }: { points: PointView[]; read: ReturnType<typeof openedPages> }) {
+  return (
+    <>
       {points.length ? (
         <section>
-          <h2 className="pb-3 text-base font-semibold">要查的 {points.length} 点</h2>
+          <h2 className="pb-3 text-base font-semibold">已整理出 {points.length} 个核查点</h2>
           <ul className="flex flex-col gap-5">{points.map((point) => <Point key={point.id} point={point} alone={false} />)}</ul>
         </section>
       ) : null}
@@ -107,6 +137,7 @@ function useSeconds(since: number) {
 
 function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run?: Run }) {
   const { label, headline, danger, whole, tone, answer, twist, advice } = verdictOf(snapshot)!;
+  const Icon = danger ? TriangleAlert : STATUS_ICON[tone];
   const alone = points.length === 1;
   const read = openedPages(snapshot);
   const used = new Set(points.flatMap((point) => point.quotes.filter((quote) => quote.role !== "background").map((quote) => quote.source.id)));
@@ -114,11 +145,15 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
   return (
     <>
       <section className="animate-arrive" data-verdict>
-        <h1 data-headline data-label={label} className={cx("font-serif text-2xl font-bold", TONE_TEXT[tone])}>{headline}</h1>
-        {danger ? <p className="mt-2 text-lg font-semibold">{danger}</p> : null}
-        <p data-answer className={cx("text-lg", danger ? "mt-1" : "mt-3 font-medium")}>{answer}</p>
+        <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1 font-semibold", danger ? "text-lg text-no" : cx("text-sm", TONE_TEXT[tone]))}>
+          <span data-headline data-label={label} className="inline-flex items-center gap-1.5">
+            <Icon className={danger ? "size-6" : "size-4"} aria-hidden />{headline}
+          </span>
+          {danger ? <span>{danger}</span> : null}
+        </div>
+        <h1 data-answer className="report-answer mt-3 font-sans font-bold text-ink">{answer || snapshot.conclusion?.directAnswer || headline}</h1>
         {twist || advice || whole ? (
-          <dl className="mt-5 grid gap-x-5 gap-y-3 text-base sm:grid-cols-[auto_1fr]">
+          <dl className="mt-6 grid gap-x-6 gap-y-4 text-base sm:grid-cols-[auto_minmax(0,1fr)]">
             {advice ? <Row name="现在怎么做" strong>{advice}</Row> : null}
             {twist ? <Row name="哪里误导人">{twist}</Row> : null}
             {whole ? <Row name="整段来看">{whole}</Row> : null}
@@ -126,14 +161,16 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
         ) : null}
         <Actions snapshot={snapshot} run={run} />
       </section>
-      <section>
-        <h2 className="pb-3 font-serif text-lg font-semibold">{used.size ? "凭什么这么说" : "为什么这么说"}</h2>
-        <ul className="flex flex-col gap-6">{points.map((point) => <Point key={point.id} point={point} alone={alone} />)}</ul>
-      </section>
+      {points.length ? (
+        <section>
+          <h2 className="pb-3 text-lg font-semibold">{used.size ? "核查依据" : "判断理由"}</h2>
+          <ul className="flex flex-col gap-6">{points.map((point) => <Point key={point.id} point={point} alone={alone} />)}</ul>
+        </section>
+      ) : null}
       <footer className="text-sm text-soft">
         {read.length ? <div className="text-ink"><Opened title={`一共打开了 ${read.length} 个网页，用上 ${used.size} 个`} pages={read} used={used} /></div> : null}
         <p className="pt-4">
-          {day ? `${day}${snapshot.reusedFrom ? "查过这段话，这是那次的结果。" : "查的。"}` : ""}判断由 AI 对着网页写出，可能出错；原句由程序逐字核对过。要紧的事，点开原文自己看一眼。
+          {day ? `${snapshot.reusedFrom ? "本次沿用" : ""}${day}的核查结果。` : ""}AI 的判断可能出错。{used.size ? "引文已经逐字核对，重要信息请打开来源确认。" : ""}
         </p>
         {snapshot.reusedFrom && run ? <Again run={run} label="重新查一次" /> : null}
       </footer>
@@ -144,7 +181,7 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
 function Row({ name, strong, children }: { name: string; strong?: boolean; children: ReactNode }) {
   return (
     <>
-      <dt className="text-soft">{name}</dt>
+      <dt className={cx("pt-0.5 text-sm", strong ? "font-semibold text-ink" : "text-soft")}>{name}</dt>
       <dd className={cx("-mt-3 sm:mt-0", strong && "font-semibold")}>{children}</dd>
     </>
   );
@@ -156,6 +193,7 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const copy = async (what: "reply" | "link", text: string) => {
+    setError("");
     try {
       await navigator.clipboard.writeText(text);
       setDone(what);
@@ -179,15 +217,15 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   };
   return (
     <div className="mt-6 flex flex-col gap-3">
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <Button look="dark" onClick={() => copy("reply", replyText(snapshot, url))} data-copy-reply>
+      <div className="report-actions flex flex-wrap gap-2" aria-live="polite">
+        <Button look="plain" onClick={() => copy("reply", replyText(snapshot, url))} data-copy-reply>
           {done === "reply" ? <Tick className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-          {done === "reply" ? "复制好了，去粘贴吧" : "复制一段话，回给转发的人"}
+          {done === "reply" ? "已复制回复" : "复制回复"}
         </Button>
         {run ? (
           <Button onClick={share} disabled={busy} data-share>
             {done === "link" ? <Tick className="size-4" aria-hidden /> : <Link2 className="size-4" aria-hidden />}
-            {done === "link" ? "链接复制好了" : "分享这个结果"}
+            {done === "link" ? "已复制链接" : busy ? "生成链接中" : "分享结果"}
           </Button>
         ) : null}
       </div>
@@ -197,17 +235,18 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   );
 }
 
-function Stopped({ snapshot, run }: { snapshot: Snapshot; run: Run }) {
-  const why = WHY_STOPPED[snapshot.interruptionReason ?? "restarted"];
+function Stopped({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run?: Run }) {
+  const why = interruption(snapshot, run);
+  const Icon = why === WHY_STOPPED.cancelled ? CircleStop : CircleAlert;
   const read = openedPages(snapshot);
   return (
     <>
       <section data-stopped>
-        <h1 className="font-serif text-2xl font-bold text-open">{why.title}</h1>
-        <p className="mt-3 text-lg">{why.detail}</p>
-        <Again run={run} label="再查一次" look="dark" />
+        <h1 className="flex items-center gap-2 text-lg font-semibold"><Icon className="size-5 text-brand" aria-hidden />{why.title}</h1>
+        <p className="mt-2 text-base">{why.detail}</p>
+        {run ? <Again run={run} label="再查一次" look="dark" /> : null}
       </section>
-      {read.length ? <Opened title={`停下之前打开过 ${read.length} 个网页`} pages={read} /> : null}
+      <WorkSoFar points={points} read={read} />
     </>
   );
 }
