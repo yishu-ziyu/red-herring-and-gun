@@ -2,6 +2,7 @@
 import { callJson } from "../providerRouter.js";
 import type { ExecutionBudget } from "../executionBudget.js";
 import type { Point, PointKind, Understanding } from "./types.js";
+import type { PublicPlan } from "../search/publicSearch.js";
 
 /** 长文说的事多，多查几点。查不完的，页面上写明只查了几点。 */
 const limitsFor = (message: string) => (message.length > 1_000 ? { points: 8, queries: 12 } : { points: 4, queries: 8 });
@@ -23,6 +24,10 @@ const schema = {
         required: ["quote", "claim", "kind", "main"],
       },
     },
+    field: { type: "string", enum: ["health", "space", "general"] },
+    zh: { type: "string" },
+    en: { type: "string" },
+    subject: { type: "string" },
     more: { type: "boolean" },
     queries: { type: "array", items: { type: "string" } },
   },
@@ -41,6 +46,8 @@ points：这段话里，读者会分别相信或不信的点，1 到 ${limits.po
 - main：这段话最想让人相信的点填 true。先摆一个现象、再由它下结论的，只有结论填 true；并列的几件事都填 true。只交代时间、天气、场合的铺垫（天冷了、快过年了），填 false。
 
 more：除了列出来的，还有别的能查、读者会信的说法没列进来，填 true；都列了就填 false。挑的时候，先挑信了会出事的，再挑这段话最想让人信的。
+
+公开资料检索另填四个字段。field 填 health（医学、健康、食品安全）、space（天文航天）或 general（其他）。zh 填两三个空格分开的中文检索词，第一个是精确主题名，后面保留原话的年龄、剂量、金额等关键条件，方便查找直接回答问题的报道。en 填对应的两到四个英文检索词，subject 填核心主题的一个英文名词或短语，优先使用物质或疾病的标准名称，便于查专业目录。为保护个人隐私，搜索词和主题只包含公开事实，不含私人姓名、联系方式、用户链接或原始聊天内容；没有公开事实时这三个词填空字符串。
 
 queries：3 到 ${limits.queries} 条搜索词，合起来要覆盖每个 fact 点。像人在搜索框里打的那样短，不带预设答案。
 - 至少一条去找能拍板的一方：发布规定的机构、法规原文、做研究的机构。
@@ -69,7 +76,7 @@ export function wholeMessageAsPoint(message: string): Understanding {
   return { points: [{ id: "p1", quote: message.trim(), claim: text.slice(0, 200), kind: "fact", main: true }], queries: [text.slice(0, 60)], ...(text.length > 200 ? { notice: "没能把这段话拆开，只按开头 200 字去查。" } : {}) };
 }
 
-type Reply = { points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean }>; more?: boolean; queries: string[] };
+type Reply = Partial<PublicPlan> & { points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean }>; more?: boolean; queries: string[] };
 
 export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Understanding> {
   const limits = limitsFor(message);
@@ -92,5 +99,11 @@ export async function understand(message: string, today: string, ctx: ExecutionB
   const leftOut = points.length >= limits.points && (output.more === true || output.points.length > limits.points);
   const notice = leftOut ? { notice: `说法比较多，只查了最要紧的 ${points.length} 点，别的还没有查。` } : {};
   if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { points, queries: [], ...notice };
-  return { points, queries: queries.length ? queries : points.map((p) => p.claim.slice(0, 60)), ...notice };
+  const plan: PublicPlan = {
+    field: output.field ?? "general",
+    zh: output.zh?.trim() ?? queries.find(q => /\p{Script=Han}/u.test(q)) ?? "",
+    en: output.en?.trim() || "",
+    subject: output.subject?.trim() || "",
+  };
+  return { points, queries: queries.length ? queries : points.map((p) => p.claim.slice(0, 60)), plan, ...notice };
 }

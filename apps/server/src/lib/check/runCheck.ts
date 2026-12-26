@@ -55,7 +55,7 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
   const finish = (verdict: Verdict) => publish({ phase: "complete", verdict });
   const keep = (page: Page) => {
-    page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt } });
+    page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt, foundBy: page.foundBy } });
     publish({ pages: [...state.pages, page] });
   };
 
@@ -64,18 +64,18 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
 
   for (const page of linkedPages) page.materialId ??= recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title } });
   publish({});
-  const { points, queries, notice = "" } = await understand(prompt, today(), ctx).catch((error) => {
+  const { points, queries, plan, notice = "" } = await understand(prompt, today(), ctx).catch((error) => {
     input.signal?.throwIfAborted();
     console.warn("[check] 读懂这一步失败，整段当成一点继续", error);
     return wholeMessageAsPoint(message);
   });
-  note("understand", { points, queries });
+  note("understand", { points, queries, plan });
   publish({ phase: "decomposed", points, notice: `${input.notice ?? ""}${notice}` });
   if (!queries.length) return finish(verdictWithoutSearch(points));
 
   const focus = points.map((p) => p.claim);
   publish({ phase: "investigating" });
-  await gather(queries, focus, linkedPages, ctx, keep);
+  await gather(queries, focus, linkedPages, { ...ctx, plan }, keep);
   publish({ phase: "judging" });
   const judge = async (budget: typeof ctx, lostQuotes: string[] = []) => {
     const draft = await weigh(prompt, points, state.pages, today(), lostQuotes, budget);
@@ -100,7 +100,13 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
     publish({ phase: "investigating" });
     // 第二轮是加分项：搜不到、判不出，都退回第一轮的结果。
     try {
-      await withExecutionBudget((signal) => gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], { ...retry, signal }, (page) => {
+      const followUp = plan && {
+        field: plan.field,
+        zh: verdict.nextQueries.find(q => /\p{Script=Han}/u.test(q)) ?? "",
+        en: verdict.nextQueries.find(q => /^[a-z0-9 -]+$/i.test(q)) ?? "",
+        subject: "",
+      };
+      await withExecutionBudget((signal) => gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], { ...retry, signal, plan: followUp }, (page) => {
         if (!signal.aborted) keep(page);
       }), budget);
       if (state.pages.length > before && canRetry()) verdict = preferVerdict(verdict, await rejudge());

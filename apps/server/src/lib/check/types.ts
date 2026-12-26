@@ -7,7 +7,7 @@ export type PointKind = "fact" | "forecast" | "opinion" | "private";
 export type Point = { id: string; quote: string; claim: string; kind: PointKind; main: boolean };
 
 /** notice：有说法没查到时，页面上要写明的那句话。 */
-export type Understanding = { points: Point[]; queries: string[]; notice?: string };
+export type Understanding = { points: Point[]; queries: string[]; notice?: string; plan?: import("../search/publicSearch.js").PublicPlan };
 
 /** 打开读过的一页。text 是正文全文，passage 是给模型看的相关段落。 */
 export type Page = {
@@ -20,6 +20,7 @@ export type Page = {
   truncated: boolean;
   retrievedAt: string;
   materialId?: string;
+  foundBy?: string;
 };
 
 export type Stance = "supports" | "refutes" | "background";

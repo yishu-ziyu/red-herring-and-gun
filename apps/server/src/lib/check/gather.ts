@@ -4,6 +4,7 @@ import { normalizePublishedDate } from "../../../../shared/investigation/sourceD
 import { canonicalizeUrl, isPublicHttpUrl } from "../publicWeb.js";
 import { callProvider, configuredProviders, type SearchSource } from "../search/providers.js";
 import { readPageText } from "../sourceContent.js";
+import { publicSearch, type PublicPlan } from "../search/publicSearch.js";
 import { relevantPassage } from "./passage.js";
 import type { Page } from "./types.js";
 
@@ -30,7 +31,8 @@ const UNREADABLE = /(youtube\.com|bilibili\.com\/video|douyin\.com|facebook\.com
 
 const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^(www|m|wap)\./, ""); } catch { return ""; } };
 
-function rank(lists: SearchSource[][], have: Set<string>): Hit[] {
+function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = []): Hit[] {
+  const constraints = new Set(focus.join(" ").match(/\d+(?:\.\d+)?(?:周岁|岁|元|年|月|日|毫克|克|%)/g) ?? []);
   const byUrl = new Map<string, Hit>();
   for (const list of lists) {
     list.forEach((source, index) => {
@@ -40,7 +42,9 @@ function rank(lists: SearchSource[][], have: Set<string>): Hit[] {
       const points = 1 / (index + 3);
       const known = byUrl.get(url);
       if (known) { known.score += points; return; }
-      byUrl.set(url, { ...source, url, score: points + (OFFICIAL.test(host) ? 0.15 : 0) + (CHECKS_FACTS.test(host) ? 0.15 : 0) });
+      const overlap = [...constraints].filter(term => source.title.includes(term)).length;
+      const weight = host.endsWith(".wikipedia.org") ? -0.14 : 0;
+      byUrl.set(url, { ...source, url, score: points + weight + Math.min(overlap, 2) * 0.12 + (OFFICIAL.test(host) ? 0.15 : 0) + (CHECKS_FACTS.test(host) ? 0.15 : 0) });
     });
   }
   const perSite = new Map<string, number>();
@@ -74,7 +78,7 @@ async function searchAll(queries: string[], have: Set<string>, most: number, ctx
       }
     }
   }
-  const answers = () => jobs.flatMap(({ list }) => list ? [list] : []);
+  const answers = () => jobs.flatMap(({ list, provider }) => list ? [list.map(row => ({ ...row, foundBy: provider.label }))] : []);
   function covered() {
     if (providers.length < 2) return false;
     const candidates = rank(answers(), have);
@@ -132,13 +136,47 @@ export async function gather(
   queries: string[],
   focus: string[],
   known: Page[],
-  ctx: ExecutionBudget & { env: Env },
+  ctx: ExecutionBudget & { env: Env; plan?: PublicPlan },
   onPage: (page: Page) => void,
 ): Promise<Page[]> {
   queries = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
   const limits = pageLimits(focus.length);
   const have = new Set(known.map((page) => canonicalizeUrl(page.url) ?? page.url));
-  const targets = rank(await searchAll(queries, have, limits.most, ctx), have).slice(0, limits.most);
+  const mode = ctx.env.SEARCH_MODE;
+  const plan = ctx.plan;
+  let lists: SearchSource[][] = [];
+  if (mode !== "public") {
+    try { lists = await searchAll(queries, have, limits.most, ctx); }
+    catch (error) {
+      if (mode !== "fallback" || !(error instanceof SearchUnavailableError)) throw error;
+    }
+  }
+  let targets = rank(lists, have);
+  if (targets.length) {
+    const pages = await readTargets(targets.slice(0, limits.most), focus, queries, ctx, onPage);
+    if (pages.length) return pages;
+    if (mode !== "fallback" || !plan) throw new SearchUnavailableError(["候选网页均未读到正文"]);
+    for (const attempted of targets.slice(0, limits.most)) have.add(attempted.url);
+  }
+  if (mode === "public" || mode === "fallback") {
+    if (!plan) throw new SearchUnavailableError(["没有可用于公开检索的主题词"]);
+    const signal = ctx.signal ?? new AbortController().signal;
+    const extra = await publicSearch(plan, signal);
+    if (!extra.length && !lists.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
+    targets = rank(extra, have, focus);
+  }
+  if (!targets.length) return [];
+  const pages = await readTargets(targets.slice(0, limits.most), focus, queries, ctx, onPage);
+  if (!pages.length) throw new SearchUnavailableError(["候选网页均未读到正文"]);
+  return pages;
+}
+
+async function readTargets(
+  targets: Hit[], focus: string[], queries: string[],
+  ctx: ExecutionBudget & { plan?: PublicPlan }, onPage: (page: Page) => void,
+): Promise<Page[]> {
+  const { plan } = ctx;
+  const limits = pageLimits(focus.length);
   const round = new AbortController();
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, round.signal]) : round.signal;
   signal.throwIfAborted();
@@ -157,7 +195,8 @@ export async function gather(
       site: hit.publisher || hostOf(hit.url),
       date: read.date || normalizePublishedDate(hit.publishedAt) || "",
       text: read.text,
-      passage: relevantPassage(read.text, [...focus, ...queries]),
+      passage: relevantPassage(read.text, [...focus, ...queries, plan?.en ?? "", plan?.zh ?? ""]),
+      foundBy: hit.foundBy,
       truncated: read.truncated,
       retrievedAt: new Date().toISOString(),
     };

@@ -140,7 +140,7 @@ export function titleOf(source: InvestigationSource): string {
 export const WHY_STOPPED: Record<InterruptionReason, { title: string; detail: string }> = {
   cancelled: { title: "已经停下", detail: "你停下了这次核查，还没有结论。" },
   "timed-out": { title: "没查完", detail: "查太久了，先停在这里，还没有结论。这次不算次数，换个时间再查。" },
-  "search-unavailable": { title: "没查成", detail: "搜索这会儿连不上。这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
+  "search-unavailable": { title: "搜索未完成", detail: "这次未能从搜索服务取得可用资料，暂时无法判断真假。原话已保留，不扣核查次数。" },
   "model-unavailable": { title: "没查成", detail: "核查服务这会儿没回应。这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
   "material-unreadable": { title: "没读出来", detail: "图片看不清，或者链接要登录才能打开。把里面的文字直接贴进来再试，这次不算次数。" },
   restarted: { title: "没查完", detail: "服务刚重启，还没有结论。这次不算次数，再查一次就好。" },
