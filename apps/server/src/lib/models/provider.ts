@@ -27,7 +27,7 @@ export interface ModelProvider {
   modelFor(env: Record<string, string>, step: ModelStep, withImages: boolean): string;
   /** Per-attempt timeout for this model; undefined means the caller's default. */
   timeoutMs(env: Record<string, string>, model: string): number | undefined;
-  /** How many timeouts in a row make the router skip this provider for the process. */
+  /** Timeout strikes before temporary cooldown. A successful call clears strikes. */
   skipAfterTimeouts(model: string, timeoutMs: number): number;
   call(request: ModelRequest): Promise<ModelReply>;
 }
@@ -45,7 +45,7 @@ export class ProviderError extends Error {
   }
 }
 
-/** Out-of-credit replies, shared by model and search providers; any of them parks the provider. */
+/** Quota error patterns shared by model and search providers. */
 export function isQuotaReply(detail: string): boolean {
   return /quota exceeded|insufficient balance|余额不足|额度不足|insufficient.?quota|exceeded your (?:current )?quota|credit(?:s)? (?:exhausted|exceeded|limit)|billing hard limit|over_quota|无可用额度|please top up|usage limit|exceeds your plan|HTTP 402\b/i.test(
     detail
@@ -64,7 +64,7 @@ export function emptyReplyError(label: string, detail: string): ProviderError {
   return new ProviderError("empty", `${label} API 没有返回可解析文本${detail}`);
 }
 
-/** fetch that reports "never reached the server" as a connect failure; the router retries only those. */
+/** Classify fetch failures for connection retries. Empty replies are handled separately. */
 export async function fetchModel(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);

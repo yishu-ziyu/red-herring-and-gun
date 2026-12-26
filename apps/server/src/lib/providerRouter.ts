@@ -217,7 +217,7 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
             ?? (error as { cause?: { message?: string } })?.cause?.message,
           attempt,
         });
-        // 没连上服务器才算连接失败：服务器回了错误（额度、鉴权、内容）或超时都不重试。
+        // 只有连接错误参与整轮重试，空回复只在本轮重试。
         const connectFailure = error instanceof ProviderError && error.kind === "connect";
         // 已发起修复说明服务端返回过正文，修复失败直接换提供方。
         if (!repairAttempted.has(provider) && !stageBudgetExpired()) {

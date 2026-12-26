@@ -3,7 +3,7 @@ import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
 
 /**
- * 从 LLM 输出中抽取第一个 `{...}` 块；容忍 ```json ``` 包裹。
+ * 截取首个 `{` 到末个 `}` 之间的内容；容忍 ```json ``` 包裹。
  * 找不到匹配时返回 trimmed 原文。
  */
 function extractJsonObject(text: string): string {
@@ -15,7 +15,7 @@ function extractJsonObject(text: string): string {
     .trim();
   const start = trimmed.indexOf("{");
   const end = trimmed.lastIndexOf("}");
-  if (start === -1 || end === -1 || end < start) return trimmed;
+  if (start === -1 || end < start) return trimmed;
   return trimmed.slice(start, end + 1);
 }
 
