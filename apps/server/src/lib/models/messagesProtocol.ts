@@ -39,126 +39,35 @@ export async function callMessages({
   });
   if (!response.ok) throw providerHttpError(label, (await response.text()).slice(0, 500));
 
-  let text: string;
-  let reasoning: string;
-  let ending: string;
-  if (stream && response.body) {
-    const streamed = await readStream(response.body);
-    text = streamed.text;
-    reasoning = streamed.thinking;
-    ending = `stop_reason=${streamed.stopReason ?? (streamed.sawMessageStop ? "none" : "stream-ended-early")}, output_tokens=${streamed.outputTokens ?? "?"}`;
-  } else {
-    const raw = await response.text();
-    text = textOf(raw);
-    reasoning = thinkingOf(raw);
-    ending = describeMessage(raw);
+  const { text, thinking, ending } = response.body
+    ? await readStream(response.body)
+    : parseMessage(await response.text());
+  if (!text.trim()) {
+    throw emptyReplyError(label, `。${ending}, max_tokens=${maxTokens}, content_types=${thinking ? "thinking" : "none"}`);
   }
-  text = text.trim();
-  if (!text) {
-    throw emptyReplyError(label, `。${ending}, max_tokens=${maxTokens}, content_types=${reasoning ? "thinking" : "none"}`);
-  }
-  return { text };
+  return { text: text.trim() };
 }
 
-function describeMessage(raw: string): string {
+function parseMessage(raw: string) {
   let data: {
-    content?: Array<{ type?: string }>;
+    content?: string | Array<{ type?: string; text?: unknown; thinking?: unknown }>;
     stop_reason?: string;
     usage?: { output_tokens?: number };
-  } | null = null;
+  } | null;
   try {
     data = JSON.parse(raw);
   } catch {
     data = null;
   }
-  const blocks = Array.isArray(data?.content) ? data.content : [];
-  return `content_blocks=${blocks.map((b) => b.type).join(",") || "empty"}, stop_reason=${data?.stop_reason ?? "?"}, output_tokens=${data?.usage?.output_tokens ?? "?"}`;
+  const content = data?.content;
+  const blocks = Array.isArray(content) ? content : [];
+  const text = typeof content === "string" ? content : blocks.map((b) => typeof b?.text === "string" ? b.text : "").join("");
+  const thinking = blocks.some((b) => typeof b?.thinking === "string" && b.thinking.trim());
+  const ending = `content_blocks=${blocks.map((b) => b?.type).join(",") || "empty"}, stop_reason=${data?.stop_reason ?? "?"}, output_tokens=${data?.usage?.output_tokens ?? "?"}`;
+  return { text, thinking, ending };
 }
 
-/**
- * 从 Anthropic 兼容响应中提取 text。
- * 支持两种入口：
- *   1. 完整 JSON 响应（{content:[{text}]}）
- *   2. SSE 流式（每行 `data: {delta:{text}}` 或 `data: {content_block:{text}}`）
- *
- * 任意 JSON 解析失败均静默返回 ""，避免单条坏事件中断整次提取。
- */
-function textOf(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-
-  if (trimmed.startsWith("{")) {
-    try {
-      const data = JSON.parse(trimmed);
-      return textOfContent(data);
-    } catch {
-      return "";
-    }
-  }
-
-  const parts: string[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line.startsWith("data:")) continue;
-
-    const dataText = line.slice(5).trim();
-    if (!dataText || dataText === "[DONE]") continue;
-
-    try {
-      const event = JSON.parse(dataText);
-      const deltaText = event?.delta?.text;
-      if (typeof deltaText === "string") parts.push(deltaText);
-      const blockText = event?.content_block?.text;
-      if (event?.type === "content_block_start" && typeof blockText === "string") parts.push(blockText);
-    } catch {
-      continue;
-    }
-  }
-
-  return parts.join("");
-}
-
-/** 从 Anthropic 完整响应对象中拼接 content[*].text。保持纯净，避免 thinking 污染 JSON 解析。 */
-function textOfContent(data: unknown): string {
-  if (!data || typeof data !== "object") return "";
-  const content = (data as { content?: unknown }).content;
-  if (typeof content === "string") return content;
-  const items = Array.isArray(content) ? content : [];
-  const parts: string[] = [];
-  for (const item of items) {
-    if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
-      parts.push((item as { text: string }).text);
-    }
-  }
-  return parts.join("");
-}
-
-/** 从 Anthropic 兼容响应中提取思考文本（MiniMax-M3 的 content[*].thinking）。无则返回空串。 */
-function thinkingOf(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "";
-  if (trimmed.startsWith("{")) {
-    try {
-      const data = JSON.parse(trimmed);
-      const content = (data as { content?: unknown }).content;
-      const items = Array.isArray(content) ? content : [];
-      const thoughts: string[] = [];
-      for (const item of items) {
-        if (item && typeof item === "object") {
-          const th = (item as { thinking?: unknown }).thinking;
-          if (typeof th === "string" && th.trim()) thoughts.push(th);
-        }
-      }
-      return thoughts.join("\n\n");
-    } catch {
-      return "";
-    }
-  }
-  return "";
-}
-
-async function readStream(
-  body: ReadableStream<Uint8Array>
-): Promise<{ text: string; thinking: string; stopReason?: string; outputTokens?: number; sawMessageStop: boolean }> {
+async function readStream(body: ReadableStream<Uint8Array>) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -237,10 +146,7 @@ async function readStream(
   } finally {
     reader.releaseLock();
   }
-  const rawTail = buffer.trim();
-  if (!text && !thinking && rawTail) {
-    text = textOf(rawTail);
-    thinking = thinkingOf(rawTail);
-  }
-  return { text, thinking, stopReason, outputTokens, sawMessageStop };
+  if (format === "json") return parseMessage(buffer);
+  const ending = `stop_reason=${stopReason ?? (sawMessageStop ? "none" : "stream-ended-early")}, output_tokens=${outputTokens ?? "?"}`;
+  return { text, thinking: Boolean(thinking), ending };
 }
