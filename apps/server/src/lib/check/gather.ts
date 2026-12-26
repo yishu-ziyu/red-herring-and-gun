@@ -162,8 +162,10 @@ export async function gather(
     if (!plan) throw new SearchUnavailableError(["没有可用于公开检索的主题词"]);
     const signal = ctx.signal ?? new AbortController().signal;
     const extra = await publicSearch(plan, signal);
-    if (!extra.length && !lists.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
-    targets = rank(extra, have, focus);
+    if (!extra.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
+    const fallback = rank(extra, have, focus);
+    if (targets.length && !fallback.length) throw new SearchUnavailableError(["原始网页均无法读取，补查未取得新来源"]);
+    targets = fallback;
   }
   if (!targets.length) return [];
   const pages = await readTargets(targets.slice(0, limits.most), focus, queries, ctx, onPage);

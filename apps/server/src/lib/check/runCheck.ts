@@ -64,11 +64,19 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
 
   for (const page of linkedPages) page.materialId ??= recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title } });
   publish({});
-  const { points, queries, plan, notice = "" } = await understand(prompt, today(), ctx).catch((error) => {
+  const usesPublic = ctx.env.SEARCH_MODE === "public" || ctx.env.SEARCH_MODE === "fallback";
+  let parsed = await understand(prompt, today(), ctx).catch((error) => {
     input.signal?.throwIfAborted();
-    console.warn("[check] 读懂这一步失败，整段当成一点继续", error);
+    console.warn("[check] 读懂这一步失败", error);
     return wholeMessageAsPoint(message);
   });
+  // 公开目录需要主题词。首次拆解为空或失败时重试一次，不把整段私人原文交给目录。
+  if (usesPublic && parsed.queries.length && !parsed.plan) {
+    input.signal?.throwIfAborted();
+    parsed = await understand(prompt, today(), ctx);
+    if (parsed.queries.length && !parsed.plan) throw new Error("无法提取公开检索主题");
+  }
+  const { points, queries, plan, notice = "" } = parsed;
   note("understand", { points, queries, plan });
   publish({ phase: "decomposed", points, notice: `${input.notice ?? ""}${notice}` });
   if (!queries.length) return finish(verdictWithoutSearch(points));
