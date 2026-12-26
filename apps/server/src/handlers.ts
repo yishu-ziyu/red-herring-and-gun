@@ -9,9 +9,8 @@ import { openRunStore, type RunRecord } from "./lib/runStore.js";
 import { createShareHandlers } from "./lib/shareHandlers.js";
 import { toPublicStreamEvent } from "./http/publicStream.js";
 import { createSseWriter } from "./http/sseChannel.js";
-import { doNotFollow } from "../../shared/investigation/harm.js";
 import { MAX_IMAGES, MAX_MESSAGE_CHARS } from "../../shared/limits.js";
-import { isOver, type HistoryRow, type RunView } from "../../shared/run.js";
+import { isOver, type RunView } from "../../shared/run.js";
 
 const TOTAL_TIMEOUT_MS_DEFAULT = 240_000;
 const EVENT_PAGE = 128;
@@ -73,12 +72,7 @@ export function createHandlers(env: Record<string, string>) {
 
   const list = guarded((req, res) => {
     const ownerHash = guestFromRequest(req)?.ownerHash;
-    sendJson(res, 200, { investigations: ownerHash ? runs.listByOwner(ownerHash).map((run): HistoryRow => ({
-      runId: run.runId, status: run.status, createdAt: run.createdAt,
-      claim: run.snapshot?.originalClaim ?? runs.getInput(run.runId)?.claim ?? "",
-      label: run.snapshot?.conclusion?.label ?? null,
-      warning: (run.snapshot && doNotFollow(run.snapshot)?.headline) ?? "",
-    })) : [] });
+    sendJson(res, 200, { investigations: ownerHash ? runs.listByOwner(ownerHash) : [] });
   });
 
   const cancel = guarded((req, res) => {

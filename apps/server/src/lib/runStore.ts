@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase, REUSE_CLAIM_SQL } from "./sqliteStore.js";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
-import { isOver, type RunStatus } from "../../../shared/run.js";
+import { isOver, type HistoryRow, type RunStatus } from "../../../shared/run.js";
 
 /** follow-up 只在旧记录里出现。 */
 type RunKind = "initial" | "follow-up" | "recheck";
@@ -218,10 +218,22 @@ function createRunStore(db: DatabaseSync) {
         ORDER BY r.updatedAt DESC, r.runId DESC`).iterate(message, sinceMs);
       for (const row of rows) yield row.runId as string;
     },
-    listByOwner(ownerHash: string, limit = 50): RunRecord[] {
+    listByOwner(ownerHash: string, limit = 50): HistoryRow[] {
       const boundedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
-      return (db.prepare("SELECT * FROM runs WHERE ownerHash = ? ORDER BY createdAt DESC, runId DESC LIMIT ?")
-        .all(ownerHash, boundedLimit) as RunRow[]).map(toRecord);
+      // 只把摘要送出 SQLite。旧快照损坏或还没生成时，才读取原始输入。
+      return db.prepare(`WITH recent AS (
+        SELECT runId, status, createdAt, CASE WHEN json_valid(snapshot) THEN snapshot END AS doc
+        FROM runs WHERE ownerHash = ? ORDER BY createdAt DESC, runId DESC LIMIT ?
+      ) SELECT runId, status, createdAt,
+        COALESCE(json_extract(doc, '$.originalClaim'),
+          (SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.claim') END
+           FROM run_inputs WHERE runId = recent.runId), '') AS claim,
+        json_extract(doc, '$.conclusion.label') AS label,
+        CASE WHEN json_type(doc, '$.conclusion') = 'object' AND EXISTS (
+          SELECT 1 FROM json_each(doc, '$.claims') AS point
+          WHERE CASE WHEN point.type = 'object' THEN json_extract(point.value, '$.harm') END IN ('body', 'money')
+        ) THEN '别照做' ELSE '' END AS warning
+        FROM recent ORDER BY createdAt DESC, runId DESC`).all(ownerHash, boundedLimit) as HistoryRow[];
     },
     deleteOwned(runId: string, ownerHash: string): boolean {
       return transaction(() => {
