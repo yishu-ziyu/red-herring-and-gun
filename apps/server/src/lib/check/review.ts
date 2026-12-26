@@ -51,12 +51,13 @@ function numbers(text: string) {
   const normalized = text.toLowerCase().replace(/[０-９％．－]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
     .replace(/\b[a-z]+\b/g, word => digits.includes(word) ? String(digits.indexOf(word)) : word)
     .replace(/(?<![\d.])\.(?=\d)/g, "0.").replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, "").replace(/\[\d+\]/g, "").replace(/−/g, "-");
-  const values = [...normalized.matchAll(/(?<![\d.])(-?\d+(?:\.\d+)?)(%|万|亿)?/g)];
+  const values = [...normalized.matchAll(/(?<![\d.])(-?\d+(?:\.\d+)?)(%|万|亿|\s+(?:hundred|thousand|million|billion)\b)?/g)];
+  const places: Record<string, number> = { hundred: 2, thousand: 3, million: 6, billion: 9, 万: 4, 亿: 8 };
   return values.map(([, n, suffix]) => {
     const digits = n.replace(/^(-?)0+(?=\d)/, "$1").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
-    if (suffix !== "万" && suffix !== "亿") return digits + (suffix || "");
+    if (!suffix || suffix === "%") return digits + (suffix || "");
     const [whole, fraction = ""] = digits.split(".");
-    const offset = suffix === "万" ? 4 : 8;
+    const offset = places[suffix.trim()]!;
     const tail = fraction.slice(offset).replace(/0+$/, "");
     return (whole + fraction.slice(0, offset).padEnd(offset, "0")).replace(/^(-?)0+(?=\d)/, "$1") + (tail ? "." + tail : "");
   });

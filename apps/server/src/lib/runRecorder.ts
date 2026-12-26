@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
-import { calculate } from "./check/calculate.js";
+import { calculate, calculateClause } from "./check/calculate.js";
 import { factsOf } from "./check/review.js";
 import { openDatabase } from "./sqliteStore.js";
 
@@ -83,7 +83,9 @@ export function createRunRecorder(runId: string): RunRecorder {
         if (computed && computed.length !== snapshot.claims.length) throw new Error("Calculation count differs from input");
         for (const [i, claim] of snapshot.claims.entries()) {
           if (claim.calculation) {
-            const row = computed?.[i];
+            const span = claim.originalSpan;
+            const quote = span && snapshot.originalClaim.slice(span.start, span.end);
+            const row = computed?.[i] ?? (quote ? calculateClause(snapshot.originalClaim, quote) : undefined);
             if (!row || row.label !== claim.label || row.reason !== claim.reason || row.calculation?.equation !== claim.calculation.equation ||
               row.calculation?.basis !== claim.calculation.basis || claim.evidence.length) throw new Error("Calculation does not match input");
           } else if ((snapshot.method ?? 0) >= 14 && claim.label && !["unresolved", "opinion", "uncheckable"].includes(claim.label)) {

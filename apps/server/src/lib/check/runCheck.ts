@@ -7,7 +7,7 @@ import { withExecutionBudget, type ExecutionBudget } from "../executionBudget.js
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
 import { promptOf, type ReadInput } from "./readInput.js";
-import { calculate } from "./calculate.js";
+import { calculate, calculateClause } from "./calculate.js";
 import { MAX_CHARS, relevantPassage } from "./passage.js";
 import { combineRounds, fromPoints, verdictWithoutSearch, verifyDraft } from "./verify.js";
 import { toSnapshot, type CheckState } from "./snapshot.js";
@@ -68,7 +68,14 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
   publish({ phase: "decomposed", points, notice: `${input.notice ?? ""}${notice}` });
   if (parsed.kind === "local") return finish(verdictWithoutSearch(points));
   const { queries, plan } = parsed;
-  const focus = points.map((p) => p.claim);
+  const local = new Map(points.flatMap(p => {
+    if (p.kind !== "fact" && p.kind !== "question") return [];
+    const row = calculateClause(message, p.quote);
+    return row ? [[p.id, { ...row, point: { ...row.point, id: p.id, main: p.main } }] as const] : [];
+  }));
+  const toSearch = points.filter(p => !local.has(p.id));
+  if (!toSearch.length) return finish(fromPoints(points.map(p => local.get(p.id)!)));
+  const focus = toSearch.map((p) => p.claim);
   for (const page of linkedPages) page.passage = relevantPassage(page.text, focus);
   const prompt = promptOf(message, linkedPages);
   const isComparison = points.length > 1 || plan.entities.length > 1;
@@ -85,11 +92,16 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     budget.signal?.throwIfAborted();
     publish({ phase: "judging", activity: state.activity === "supplement" ? "recheck" : undefined });
     const pages = plan.timeSensitive ? [...state.pages].sort((a, b) => b.date.localeCompare(a.date)) : state.pages;
-    const draft = await weigh(prompt, points, pages, date, lostQuotes, { ...budget, timeSensitive: plan.timeSensitive, gaps: missing });
+    const draft = await weigh(prompt, toSearch, pages, date, lostQuotes, { ...budget, timeSensitive: plan.timeSensitive, gaps: missing });
     budget.signal?.throwIfAborted();
     note("weigh", draft);
     publish({ activity: "review" });
-    return verifyDraft(points, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
+    const result = await verifyDraft(toSearch, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
+    if (!local.size) return result;
+    const byId = new Map(result.points.map(row => [row.point.id, row]));
+    const combined = points.map(p => local.get(p.id) ?? byId.get(p.id)!);
+    return { ...fromPoints(combined), nextQueries: result.nextQueries, topics: result.topics,
+      lostQuotes: result.lostQuotes, quotesFailed: result.quotesFailed };
   };
   let verdict = await judge(ctx);
   if (timeLeft() <= SECOND_ROUND_NEEDS_MS) return finish(verdict);

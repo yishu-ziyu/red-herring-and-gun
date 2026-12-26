@@ -45,7 +45,7 @@ function one(quote: string, index: number): PointVerdict | null {
   if (/[0-9０-９]\s+[0-9０-９]/.test(quote)) return null;
   const input = quote.replace(/\s/g, "").replace(/[０-９＋－＝．]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248))
     .replace(/^(?:请问|请计算|帮我算一下|算一下|请核对|计算)[:：]?/, "").replace(/(?:对吗|是吗|吗|对不对)$/, "");
-  const normalized = input.replace(/^(?:电脑|计算机)(?:里|中)?的?(?=[+-]?\d+个?(?:[Bb]yte|字节|[Bb]it|比特))/, "")
+  const normalized = input.replace(/^一(?=[\p{Script=Han}])/u, "1").replace(/^(?:电脑|计算机)(?:里|中)?的?(?=[+-]?\d+个?(?:[Bb]yte|字节|[Bb]it|比特))/, "")
     .replace(/(?<=\d)个(?=Byte|byte|bit|字节|比特)/g, "");
   const change = conversion.exec(normalized);
   const op = arithmetic.exec(input.replace(/(?:是多少|等于多少)$/, "="));
@@ -95,4 +95,11 @@ export function calculate(message: string): PointVerdict[] | null {
   if (!parts.length || parts.length > 8) return null;
   const rows = parts.map(one);
   return rows.every((x): x is PointVerdict => x !== null) ? rows : null;
+}
+
+// 混合输入只能计算原话中完整、独立的算式，不能把模型改写的数字当成用户原文。
+export function calculateClause(message: string, quote: string): PointVerdict | undefined {
+  if (!quote || !message.split(/[,，。;；\n]+/).some(part => part.trim() === quote)) return;
+  const rows = calculate(quote);
+  return rows?.length === 1 && rows[0].point.quote === quote ? rows[0] : undefined;
 }
