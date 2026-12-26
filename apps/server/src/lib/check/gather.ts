@@ -30,12 +30,12 @@ const UNREADABLE = /(youtube\.com|bilibili\.com\/video|douyin\.com|facebook\.com
 
 const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^(www|m|wap)\./, ""); } catch { return ""; } };
 
-function rank(lists: SearchSource[][]): Hit[] {
+function rank(lists: SearchSource[][], have: Set<string>): Hit[] {
   const byUrl = new Map<string, Hit>();
   for (const list of lists) {
     list.forEach((source, index) => {
       const url = canonicalizeUrl(source.url);
-      if (!url || !isPublicHttpUrl(url) || UNREADABLE.test(url)) return;
+      if (!url || have.has(url) || !isPublicHttpUrl(url) || UNREADABLE.test(url)) return;
       const host = hostOf(url);
       const points = 1 / (index + 3);
       const known = byUrl.get(url);
@@ -77,7 +77,7 @@ async function searchAll(queries: string[], have: Set<string>, most: number, ctx
   const answers = () => jobs.flatMap(({ list }) => list ? [list] : []);
   function covered() {
     if (providers.length < 2) return false;
-    const candidates = rank(answers()).filter((hit) => !have.has(hit.url));
+    const candidates = rank(answers(), have);
     if (candidates.length < most) return false;
     const urls = new Set(candidates.map((hit) => hit.url));
     const useful = jobs.filter(({ list }) => list?.some(({ url }) => urls.has(canonicalizeUrl(url) ?? "")));
@@ -137,8 +137,8 @@ export async function gather(
 ): Promise<Page[]> {
   queries = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
   const limits = pageLimits(focus.length);
-  const have = new Set(known.map((page) => page.url));
-  const targets = rank(await searchAll(queries, have, limits.most, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
+  const have = new Set(known.map((page) => canonicalizeUrl(page.url) ?? page.url));
+  const targets = rank(await searchAll(queries, have, limits.most, ctx), have).slice(0, limits.most);
   const round = new AbortController();
   const signal = ctx.signal ? AbortSignal.any([ctx.signal, round.signal]) : round.signal;
   signal.throwIfAborted();
