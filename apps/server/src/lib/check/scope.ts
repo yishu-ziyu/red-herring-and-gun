@@ -5,6 +5,8 @@ export type SourceScope = {
   id: number;
   /** 规定适用的具体地区。全国性条文、非地方性事实留空。 */
   region: string;
+  /** 这个地方的规定管得到所问的地点，如广东省的规定用于广州。 */
+  covers?: boolean;
   /** 该句本身能否证明已生效的长期规则或稳定事实。 */
   lasting: boolean;
   /** 该引文直接否定全称说法的原文片段。 */
@@ -82,10 +84,10 @@ export function sameDayNotice(point: Point, { page, quote }: Evidence, today: st
 export function periodOf(point: Point, item: Evidence, today: string) {
   const asked = point.quote + " " + point.claim;
   const currentYear = Number(today.slice(0, 4));
-  if (!scopedPoint(point)) return { historic: false, gap: "" };
+  if (!scopedPoint(point)) return { historic: false, gap: "", standing: false };
   const comparison = comparedYears(point.quote, currentYear);
   const year = requestedYear(asked, currentYear, !!point.timeSensitive);
-  if (!year && !comparison.length) return { historic: false, gap: "" };
+  if (!year && !comparison.length) return { historic: false, gap: "", standing: false };
   // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
   const years = new Set(asked.match(/(?:19|20)\d{2}(?=年)/g));
   const choice = point.kind === "question" && years.size > 1 && /还是|抑或|哪(?:一)?年|或是|\bor\b/i.test(asked);
@@ -94,12 +96,16 @@ export function periodOf(point: Point, item: Evidence, today: string) {
   // 单次事件的日期可被纠正。两份不同年份的临时安排并不互相否定。
   if (corrects && !comparison.length && !occasions.test(asked) && !askingNow.test(asked)) {
     const cited = item.quote.match(/(?:19|20)\d{2}(?=年|[./-]\d)/);
-    if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "" };
+    if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "", standing: false };
   }
   const targets = comparison.length ? comparison : [year!];
   const notice = sameDayNotice(point, item, today);
   const matches = targets.filter(y => namesYear(item.quote, y, item.page.date) || notice?.year === y);
+  // 问某年适用的长期条文时，条文公布在前、没写那一年也可能有效，留给复核确认。逐年变化的安排不在此列。
+  const standing = !matches.length && !comparison.length && !occasions.test(asked) && !temporary.test(item.quote) && !changing.test(item.quote) &&
+    !/(?:19|20)\d{2}年/.test(item.quote) && !!item.page.date && Number(item.page.date.slice(0, 4)) <= year!;
   return {
+    standing,
     historic: matches.length > 0 && matches.every(y => y < currentYear) && !askingNow.test(asked),
     gap: matches.length ? "" : `还缺直接写明 ${targets.join("、")} 年安排的公告，其他年份的材料只能作参考。`,
   };
@@ -137,13 +143,13 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
     const localName = region.split(/(?<=[省市])/u).at(-1) ?? region;
     const named = quote.includes(name) && (fact.includes(name) || (localName.length >= 3 && fact.includes(localName)));
     const exception = (item.stance === "refutes" || negative) && named && example && example.length >= 2 && quote.includes(example);
-    const matches = asked.includes(name) && (original.includes(name) || point.quote.includes(name));
+    const matches = scope?.covers || (asked.includes(name) && (original.includes(name) || point.quote.includes(name)));
     if (name.length < 2 || !(universal ? exception : matches)) {
       return "还缺适用于所问地区的依据，不能把一地的规则直接套用。";
     }
   }
   const period = periodOf(point, item, today);
-  if (period.gap) return period.gap;
+  if (period.gap && !(period.standing && scope?.lasting)) return period.gap;
   if (!scope) return "还缺能确认适用时间和地区的依据。";
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
