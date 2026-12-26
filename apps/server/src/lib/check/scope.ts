@@ -22,16 +22,23 @@ export function scopedPoint(point: Point) {
   return !!point.timeSensitive || policy.test(text) || occasions.test(text);
 }
 
-/** 问某年执行或举办的安排，须找到当期依据。旧规出台年份本身不等于所问年份。 */
-function occasionYear(text: string, year: number) {
+const askingNow = /现行|当前|现在|如今|目前|至今|今天|仍然|仍[在能可]|还[能可在]|还有效|是否继续|继续[执适]|是否有效|有效吗|适用吗|currently|still|today|now in effect/i;
+
+/** 所问年份与提到的政策出台年份可能不同。 */
+function requestedYear(text: string, year: number, sensitive: boolean) {
   const years = (text.match(/(?:19|20)\d{2}(?=年|[./-]\d|\s|$)/g) ?? []).map(Number);
   const future = years.find(y => y > year);
   if (future) return future;
+  // “曾实施过”核查当年的事实。若问的是旧规今天是否仍适用，不能借出台年份放行。
+  if (occasions.test(text) && /明年|next year/i.test(text)) return year + 1;
+  if (occasions.test(text) && /今年|this year/i.test(text)) return year;
+  if (!askingNow.test(text)) {
+    if (/去年|last year/i.test(text)) return year - 1;
+    const past = years.find(y => y < year);
+    if (past && (!sensitive || /曾|当时|当年|那年|历史|过去|\b(?:was|were|did)\b/i.test(text))) return past;
+  }
   if (!occasions.test(text)) return;
-  if (/明年|next year/i.test(text)) return year + 1;
-  if (/今年|this year/i.test(text)) return year;
-  if (/去年|last year/i.test(text)) return year - 1;
-  if (years.length && !/(?:自|从)\s*(?:19|20)\d{2}年.{0,15}(?:起|开始|实施|施行)/.test(text)) return years[0];
+  if (years.length && !askingNow.test(text) && !/(?:自|从)\s*(?:19|20)\d{2}年.{0,15}(?:起|开始|实施|施行)/.test(text)) return years[0];
 }
 
 function namesYear(text: string, year: number, published: string) {
@@ -61,14 +68,14 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
       return "还缺适用于所问地区的依据，不能把一地的规则直接套用。";
     }
   }
-  const year = occasionYear(asked, Number(today.slice(0, 4)));
+  const year = requestedYear(asked, Number(today.slice(0, 4)), !!point.timeSensitive);
   // 年份必须落在引用原句上。标题中的年份不能替另一年的引文补条件。
   const dated = year && namesYear(quote, year, page.date);
   if (year && !dated) return `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`;
   if (!scope) return "还缺能确认适用时间和地区的依据。";
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
-  const historic = dated && year < Number(today.slice(0, 4)) && !/现行|当前|现在|仍然|还[能可在]|至今|currently|still/i.test(asked);
+  const historic = dated && year < Number(today.slice(0, 4)) && !askingNow.test(asked);
   if (historic) return "";
   if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年.{0,24}(?:施行|实施|生效|执行)/.test(quote))) {
     return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
