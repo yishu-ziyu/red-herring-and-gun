@@ -4,8 +4,8 @@
   "description": "输入一句话、链接或截图，追查出处，判断是否可信。",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#fdfdfc",
-  "theme_color": "#fdfdfc",
+  "background_color": "#faf9f6",
+  "theme_color": "#faf9f6",
   "icons": [
     { "src": "/logo.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/logo.png", "sizes": "512x512", "type": "image/png" }
