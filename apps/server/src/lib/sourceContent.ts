@@ -34,14 +34,53 @@ function extractArticleText(html: string): string {
   const title = stripTags(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(cleaned)?.[1] ?? "");
   // Related-link lists ("·标题 2014年10月15日") look like paragraphs but are not article text.
   const isLinkLine = (t: string) => /^[·•]/.test(t) || /\d{4}[-年]\d{1,2}[-月]\d{1,2}日?$/.test(t) && t.length < 60;
-  const pick = (tags: string) => [...new Set([...cleaned.matchAll(new RegExp(`<(${tags})\\b[^>]*>([\\s\\S]*?)<\\/\\1>`, "gi"))]
-    .map((m) => stripTags(m[2]!))
-    .filter((t) => t.length >= 12 && !isLinkLine(t)))].join("\n");
-  let text = pick("p|h1|h2|h3|blockquote");
-  if (text.length < MIN_CONTENT_CHARS) text = pick("p|h1|h2|h3|blockquote|li|td");
+  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(cleaned)?.[1] ?? cleaned;
+  const plain = (s: string) => stripTags(s).replace(/\s+/g, " ");
+  const blocks = new Set<string>();
+  const articles = body.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi);
+  const article = articles?.length === 1 && plain(articles[0]!).length >= SHORT_PAGE_CHARS ? articles[0]! : body;
+  // 按整组判断导航，正文列表中也可能有带链接的短条目。
+  const content = article
+    .replace(/<(section|div)\b[^>]*(?:role=["']navigation["']|(?:id|class)=["'](?:toc|table-of-contents)\b)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(ul|ol)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (all, _tag, attrs, inner) => {
+      if (/\b(?:nav|navigation|menu|breadcrumb|pagination|social|share)\b/i.test(attrs)) return "";
+      const outside = plain(inner.replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, ""));
+      return /<a\b/i.test(inner) && !/[\p{L}\p{N}]/u.test(outside) ? "" : all;
+    });
+  const tags = /<(p|h[1-6]|blockquote|ul|ol|dl|caption|tr)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  const pick = (tag: string, inner: string) => {
+    const kind = tag.toLowerCase();
+    if (kind === "tr") {
+      const cells = inner.split(/<t[hd]\b[^>]*>/i).slice(1).map(plain);
+      if (cells.some(Boolean)) blocks.add(cells.join("\t"));
+    } else if (/^(ul|ol|dl)$/.test(kind)) {
+      // 制表符标明列表项，方便摘录时回找标题和引导句。
+      const items = inner.split(/<(?:li|dt|dd)\b[^>]*>/i).slice(1).map(plain).filter(Boolean);
+      if (items.length) blocks.add([...new Set(items)].map((item) => `\t${item}`).join("\n"));
+    } else {
+      const line = plain(inner);
+      if (line && !isLinkLine(line) && (kind !== "p" || line.length >= 12 || /[:：]$/.test(line))) blocks.add(line);
+    }
+  };
+  for (const [, tag, inner] of content.matchAll(tags)) pick(tag, inner);
+  let text = [...blocks].join("\n");
   if (text.length < MIN_CONTENT_CHARS) {
-    const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(cleaned)?.[1] ?? cleaned;
-    text = stripTags(body.replace(/<\/(div|section|article|tr)>/gi, "\n")).split("\n").map((l) => l.trim()).filter((l) => l.length >= 12 && !isLinkLine(l)).join("\n");
+    // 缺少段落标签时，按原位置补入块之间的正文，保留已识别的列表和表格。
+    blocks.clear();
+    const fill = (html: string) => {
+      for (const line of stripTags(html.replace(/<\/(div|section|article)>/gi, "\n")).split("\n")) {
+        const value = line.trim();
+        if (value.length >= 12 && !isLinkLine(value)) blocks.add(value);
+      }
+    };
+    let offset = 0;
+    for (const match of content.matchAll(tags)) {
+      fill(content.slice(offset, match.index));
+      pick(match[1], match[2]);
+      offset = match.index + match[0].length;
+    }
+    fill(content.slice(offset));
+    text = [...blocks].join("\n");
   }
   return (title ? `${title}\n\n${text}` : text).trim();
 }
