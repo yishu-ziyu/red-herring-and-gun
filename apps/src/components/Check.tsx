@@ -1,8 +1,9 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话先出现，结论长在它旁边。 */
 import { useEffect, useState, type ReactNode } from "react";
+import * as Collapsible from "@radix-ui/react-collapsible";
 import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Link2, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
 import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
-import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
+import { dayOf, messageOf, openedPages, pointsOf, replyText, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { editRun, rememberAgain, useDraft } from "@/lib/draft";
 import { navigate } from "@/lib/route";
 import { LONG_MESSAGE, Message } from "./Message";
@@ -51,7 +52,7 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
             <p className="mt-2 mb-4 text-base">可以补上想核查的那句原话，也可以加上前后几句。</p>
             <EditMessage run={run} />
           </section>
-        ) : verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress snapshot={snapshot} points={points} run={run} />}
+        ) : verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress key={run.runId} snapshot={snapshot} points={points} run={run} />}
       </div>
     </main>
   );
@@ -64,7 +65,7 @@ function EditMessage({ run }: { run: Run }) {
   }}>{run.status === "clarify" ? "补充原话" : "编辑后再查"}</Button>;
 }
 
-const STEPS = ["读懂这段话，看要查哪几点", "打开网页找依据", "对着网页原文逐点判断"] as const;
+const STEPS = ["正在梳理说法", "正在查找依据", "正在逐点判断"] as const;
 const stepOf = (snapshot: Snapshot): 0 | 1 | 2 => (snapshot.phase === "judging" ? 2 : snapshot.claims.length ? 1 : 0);
 
 /** 几点是一起查的，不是查完一点再查下一点，所以进度只有一条，不给每一点编一个。 */
@@ -72,8 +73,6 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
   const [error, setError] = useState("");
   const read = openedPages(snapshot);
   const step = stepOf(snapshot);
-  const sites = [...new Set(read.map(siteOf))];
-  const found = [points.length ? `要查 ${points.length} 点` : "", read.length ? `已打开 ${read.length} 个网页，来自${sites.slice(-3).join("、")}${sites.length > 3 ? "等" : ""}` : ""];
   const [requested, setRequested] = useState(false);
   const stopping = requested || run.status === "cancelling";
   const stop = async () => {
@@ -81,42 +80,42 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
     setRequested(true);
     try {
       await stopCheck(run.runId);
-    } catch (e) {
-      setError((e as Error).message);
+    } catch {
+      setError("没能停止核查，可以再次点击“停止”。");
       setRequested(false);
     }
   };
   return (
     <>
-      <section>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-[1_1_14rem]">
-            <h1 className="text-lg font-semibold">{stopping ? "正在停止" : `正在查，第 ${step + 1} 步，共 3 步`}</h1>
-            <p className="mt-1 text-sm text-soft tabular-nums">已用 <Seconds since={run.createdAt} /> 秒。{stopping ? "" : "离开这一页也会接着查，结果在“查过的”里。"}</p>
+      <section data-progress>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 aria-current="step" className="flex min-w-0 items-center gap-2 text-base font-semibold">
+            <LoaderCircle className="size-4 shrink-0 text-brand motion-safe:animate-spin" aria-hidden />
+            {stopping ? "正在停止" : STEPS[step]}
+          </h1>
+          <div className="flex items-center gap-3">
+            <span className="text-sm whitespace-nowrap text-soft tabular-nums">已用 <Seconds since={run.createdAt} /> 秒</span>
+            <Button disabled={stopping} onClick={stop}>停止</Button>
           </div>
-          <Button disabled={stopping} onClick={stop}>停止</Button>
         </div>
-        <ol className="mt-5 flex flex-col gap-4">
-          {STEPS.map((name, i) => (
-            <li key={name} aria-current={i === step ? "step" : undefined} className="flex gap-3 text-base">
-              <span className="grid h-[1.7em] w-6 shrink-0 place-items-center" aria-hidden>
-                {i < step ? <Tick className="size-5 text-yes" /> : i === step ? <LoaderCircle className="size-5 animate-spin text-brand" /> : <span className="size-2 rounded-full bg-edge" />}
-              </span>
-              <span className="min-w-0">
-                <span className={i === step ? "font-semibold" : i > step ? "text-soft" : ""}>{name}</span>
-                {i <= step && found[i] ? <span className="block text-sm text-soft">{found[i]}</span> : null}
-              </span>
-            </li>
-          ))}
-        </ol>
-        {error ? <div className="mt-4"><Problem>{error}</Problem></div> : null}
+        {!stopping ? <p className="mt-1 text-sm text-soft">离开后会继续核查，结果在“查过的”里。</p> : null}
+        {error ? <div className="mt-3"><Problem>{error}</Problem></div> : null}
+        {read.length ? (
+          <Collapsible.Root className="mt-2">
+            <Collapsible.Trigger data-progress-sources className="group flex min-h-11 items-center gap-2 text-sm text-soft hover:text-ink">
+              已打开 {read.length} 个网页
+              <ChevronDown className="size-4 shrink-0 group-data-[state=open]:rotate-180" aria-hidden />
+            </Collapsible.Trigger>
+            <Collapsible.Content><PageList pages={read} /></Collapsible.Content>
+          </Collapsible.Root>
+        ) : null}
       </section>
-      <WorkSoFar points={points} read={read} />
+      <WorkSoFar points={points} />
     </>
   );
 }
 
-function WorkSoFar({ points, read }: { points: PointView[]; read: ReturnType<typeof openedPages> }) {
+function WorkSoFar({ points, read }: { points: PointView[]; read?: ReturnType<typeof openedPages> }) {
   return (
     <>
       {points.length ? (
@@ -125,7 +124,7 @@ function WorkSoFar({ points, read }: { points: PointView[]; read: ReturnType<typ
           <ul className="flex flex-col gap-5">{points.map((point) => <Point key={point.id} point={point} alone={false} />)}</ul>
         </section>
       ) : null}
-      {read.length ? <Opened title={`看看打开了哪 ${read.length} 个网页`} pages={read} /> : null}
+      {read?.length ? <Opened title={`看看打开了哪 ${read.length} 个网页`} pages={read} /> : null}
     </>
   );
 }
