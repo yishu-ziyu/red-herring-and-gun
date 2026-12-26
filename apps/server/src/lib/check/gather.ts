@@ -52,24 +52,80 @@ function rank(lists: SearchSource[][]): Hit[] {
   });
 }
 
-async function searchAll(queries: string[], ctx: ExecutionBudget & { env: Env }): Promise<SearchSource[][]> {
+async function searchAll(queries: string[], have: Set<string>, most: number, ctx: ExecutionBudget & { env: Env }): Promise<SearchSource[][]> {
   const providers = configuredProviders(ctx.env);
   const reasons: string[] = [];
-  const lists = await Promise.all(queries.flatMap((query) => providers.map(async (provider) => {
+  const round = new AbortController();
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, round.signal]) : round.signal;
+  // 首词让每家都搜，其他词轮换两家。保留原顺序，避免响应快慢改变同分排名。
+  const jobs = queries.flatMap((query, i) => providers.map((provider, j) => ({
+    query, provider, first: i === 0 || (j + i) % providers.length < 2,
+    list: null as SearchSource[] | null,
+  })));
+  type Job = typeof jobs[number];
+  async function run(job: Job) {
     for (let attempt = 0; ; attempt += 1) {
-      try { return await callProvider(provider, query, ctx); }
+      try { job.list = await callProvider(job.provider, job.query, { ...ctx, signal }); return; }
       catch (error) {
-        ctx.signal?.throwIfAborted();
-        // 握手阶段断开很常见，马上再试一次基本能通。
+        if (signal.aborted) return;
         if (attempt === 0 && /fetch failed|ECONNRESET|socket/i.test(String(error))) continue;
-        reasons.push(`${provider.label}: ${error instanceof Error ? error.message : String(error)}`);
-        return null;
+        reasons.push(`${job.provider.label}: ${error instanceof Error ? error.message : String(error)}`);
+        return;
       }
     }
-  })));
-  const answered = lists.filter((list): list is SearchSource[] => list !== null);
-  if (queries.length && !answered.length) throw new SearchUnavailableError([...new Set(reasons)]);
-  return answered;
+  }
+  const answers = () => jobs.flatMap(({ list }) => list ? [list] : []);
+  function covered() {
+    if (providers.length < 2) return false;
+    const candidates = rank(answers()).filter((hit) => !have.has(hit.url));
+    if (candidates.length < most) return false;
+    const urls = new Set(candidates.map((hit) => hit.url));
+    const useful = jobs.filter(({ list }) => list?.some(({ url }) => urls.has(canonicalizeUrl(url) ?? "")));
+    return new Set(useful.map((job) => job.query)).size === queries.length
+      && new Set(useful.map((job) => job.provider)).size >= 2;
+  }
+
+  const pending = new Set<Promise<void>>();
+  function start(first: boolean) {
+    for (const job of jobs) {
+      if (job.first !== first) continue;
+      const task = run(job).finally(() => pending.delete(task));
+      pending.add(task);
+    }
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    start(true);
+    let expanded = !jobs.some((job) => !job.first);
+    let cutoff = Date.now() + STRAGGLER_MS;
+    let enough = false;
+    while (pending.size || !expanded) {
+      ctx.signal?.throwIfAborted();
+      if (!enough && covered()) {
+        enough = true;
+        cutoff = Date.now() + STRAGGLER_MS;
+      }
+      if (!pending.size || Date.now() >= cutoff) {
+        if (enough) break;
+        start(false);
+        expanded = true;
+        cutoff = Infinity;
+      }
+      if (cutoff === Infinity) await Promise.race(pending);
+      else {
+        const wake = new Promise<void>((resolve) => { timer = setTimeout(resolve, cutoff - Date.now()); });
+        await Promise.race([...pending, wake]);
+        clearTimeout(timer);
+      }
+    }
+    ctx.signal?.throwIfAborted();
+    const answered = answers();
+    if (queries.length && !answered.length) throw new SearchUnavailableError([...new Set(reasons)]);
+    return answered;
+  } finally {
+    clearTimeout(timer);
+    round.abort();
+  }
 }
 
 export async function gather(
@@ -81,7 +137,7 @@ export async function gather(
 ): Promise<Page[]> {
   const limits = pageLimits(focus.length);
   const have = new Set(known.map((page) => page.url));
-  const targets = rank(await searchAll(queries, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
+  const targets = rank(await searchAll(queries, have, limits.most, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
   const signal = ctx.signal ?? new AbortController().signal;
   const pages: Page[] = [];
   let open = true;
