@@ -77,6 +77,9 @@ export function quoteMatcher(source: string) {
       return "";
     };
     if (!text) return "";
+    // 相邻句可能分别交代时间和事件。能在原文连续定位时保留完整语境。
+    const continuous = locate(text, source, index);
+    if (concise(continuous)) return continuous;
     const sentences = text
       .split(/(?<=[。｡！？!?])|…+|\.{3,}/)
       .map((x) => x.trim())

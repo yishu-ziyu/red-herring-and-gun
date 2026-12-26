@@ -119,7 +119,7 @@ export function createRunService(store: RunStore) {
       } else if (outcome === "clarify") {
         const received = current.snapshot;
         if (!received || received.phase !== "received" || received.claims.length || received.conclusion) throw new Error("Cannot clarify after investigation");
-        snapshot = validateInvestigationSnapshot({ ...received, phase: "clarify" });
+        snapshot = validateInvestigationSnapshot({ ...received, phase: "clarify", question: ending.question });
       } else {
         snapshot = interrupted(current.snapshot ?? undefined, ending.message, ending.reason);
       }
