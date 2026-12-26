@@ -5,7 +5,7 @@
  * the dev server restarts on save and kills the investigation.
  */
 import { chromium } from "playwright";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const baseUrl = process.env.E2E_BASE_URL || "http://127.0.0.1:5173/";
@@ -251,8 +251,104 @@ async function run() {
   }
 }
 
+// 批量验收从页面提交。预期和独立证据条件只在读回结果后使用，不发送给核查服务。
+async function exerciseInputs(items) {
+  if (!Array.isArray(items) || !items.length) throw new Error("No browser cases");
+  const size = Math.min(4, Math.max(1, Math.floor(Number(process.env.E2E_WORKERS) || 2)));
+  const queue = items.map((item, i) => ({ ...item, ix: i + 1 }));
+  const matches = (s, criteria = []) => criteria.every(pattern => new RegExp(pattern, "iu").test(s));
+  async function worker() {
+    const visitor = await browser.newContext({ viewport });
+    const tab = await visitor.newPage();
+    watchErrors(tab);
+    try {
+      while (queue.length) {
+        const { ix, input = "", image, width, labels, answer, proof, sameQuote, exclude, count, exact, local, question } = queue.shift();
+        const file = `${out}/case-${ix}`;
+        try {
+          if (!labels?.length || (!input && !image)) throw new Error("Provide a real input and expected outcomes");
+          await tab.setViewportSize({ width: width || viewport.width, height: 844 });
+          await tab.goto(baseUrl);
+          await tab.locator("textarea").fill(input);
+          if (image) await tab.locator('input[type=file]').setInputFiles(resolve(image));
+          const startTime = Date.now();
+          await tab.locator("[data-start]").click();
+          await tab.waitForURL(/\/check\//, { timeout: 15_000 });
+          await tab.locator(terminal).waitFor({ timeout: 300_000 });
+          const response = await tab.request.get(tab.url().replace("/check/", "/api/investigations/"));
+          if (!response.ok()) throw new Error(`Could not read run (${response.status()})`);
+          let saved = await response.json();
+          if (saved.snapshot.reusedFrom) {
+            await tab.locator("[data-again]").click();
+            await tab.waitForURL(url => url.pathname.startsWith("/check/") && !url.pathname.endsWith(saved.runId));
+            await tab.locator(terminal).waitFor({ timeout: 300_000 });
+            const fresh = await tab.request.get(tab.url().replace("/check/", "/api/investigations/"));
+            if (!fresh.ok()) throw new Error("Could not read fresh run");
+            saved = await fresh.json();
+          }
+          const { runId, status, snapshot: s } = saved;
+          const seconds = (Date.now() - startTime) / 1000;
+          const label = s.conclusion?.label ?? s.interruptionReason ?? status;
+          const body = await tab.locator("main").innerText();
+          const heading = s.conclusion ? await text("[data-answer]", tab) : "";
+          const cites = s.claims.flatMap(c => c.evidence.filter(e => ["support", "contradict"].includes(e.role)));
+          const traceable = cites.every(e => e.quote && e.passage?.includes(e.quote) && e.quoteRange &&
+            s.sources.some(src => src.id === e.sourceId && src.materialId && src.materialId === e.materialId && src.material !== "user-intake"));
+          const grounded = s.claims.every(c => {
+            if (c.calculation) return c.reason.includes(c.calculation.equation) && body.includes(c.calculation.equation);
+            const has = role => c.evidence.some(e => e.role === role && e.quote);
+            if (c.label === "false") return has("contradict");
+            if (["answered", "true", "mostly-true"].includes(c.label)) return has("support");
+            if (c.label === "disputed") return has("support") && has("contradict");
+            return !NEEDS_QUOTE.includes(c.label) || has("support") || has("contradict");
+          });
+          const problems = [];
+          if (!labels.includes(label)) problems.push("outcome");
+          if (s.reusedFrom) problems.push("cached");
+          if (count && s.claims.length !== count) problems.push("point count");
+          if (question && (!matches(s.question || "", question) || !body.includes(s.question) || s.sources.length || s.claims.length || status !== "clarify")) problems.push("clarification");
+          if (local && (s.sources.length || !s.claims.length || s.claims.some(c => !c.calculation))) problems.push("calculation");
+          if (!matches(heading, answer) || (exact && heading !== exact) || exclude?.some(pattern => new RegExp(pattern, "iu").test(heading))) problems.push("answer");
+          if (!traceable || !grounded || !matches(cites.map(e => e.quote).join("\n"), proof)
+            || (sameQuote && !cites.some(e => matches(e.quote, sameQuote)))) problems.push("evidence");
+          if (await tab.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push("overflow");
+          if (s.conclusion ? heading !== s.conclusion.directAnswer : await tab.locator("[data-verdict]").count()) problems.push("rendering");
+          writeFileSync(file + ".json", JSON.stringify({ input, runId, seconds, label, body, problems, snapshot: s }, null, 2));
+          record("browser case " + ix, !problems.length, [label, heading || s.question, problems.join(", ")].filter(Boolean).join(" · "));
+        } catch (error) {
+          record("browser case " + ix, false, String(error).slice(0, 240));
+        } finally {
+          await tab.screenshot({ path: file + ".png", fullPage: true, animations: "disabled" });
+        }
+      }
+    } finally { await visitor.close(); }
+  }
+  await Promise.all(Array.from({ length: Math.min(items.length, size) }, worker));
+}
+
+// 答案和引文分别验。随机数值每轮重新生成，抽到的原题随验收结果保存，便于重现。
+function variations() {
+  const choose = array => array[Math.floor(Math.random() * array.length)];
+  const n = 11 + Math.floor(Math.random() * 890);
+  const [from, to, factor] = choose([["公里", "米", 1000], ["小时", "分钟", 60], ["米", "厘米", 100], ["克", "毫克", 1000]]);
+  const [input, answer, sameQuote] = choose([
+    ["人类第一次登上月球是哪一年？只说年份。", ["1969"], ["1969", "登月|登上月球|登陆月球|着陆|land(?:ing|ed| on)"]],
+    ["加拿大的首都叫什么名字？", ["渥太华|Ottawa"], ["渥太华|Ottawa", "首都|capital"]],
+    ["光年是时间还是距离单位？", ["距离|长度|distance"], ["距离|长度|distance|length"]],
+  ]);
+  return [
+    { input: `${n}${from}等于${n * factor + 1}${to}，对吗？`, labels: ["false"], local: true, exact: `${n}${from} = ${n * factor}${to}。`, width: 320 },
+    { input: choose(["听说明天全市公交免费？", "本市下周地铁免费是真的吗？", "这周六会下雨吗？"]), labels: ["clarify"], question: ["城市|地区|地方|哪里"], width: 390 },
+    { input, labels: ["answered"], answer, sameQuote, width: 768 },
+  ];
+}
+
 try {
-  await run();
+  if (process.env.E2E_CASES) await exerciseInputs(JSON.parse(readFileSync(process.env.E2E_CASES, "utf8")));
+  else {
+    await run();
+    if (requireSearch) await exerciseInputs(variations());
+  }
 } catch (error) {
   record("script ran without crashing", false, String(error?.message || error).slice(0, 300));
   await shot("crash").catch(() => {});
