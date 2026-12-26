@@ -47,10 +47,20 @@ const start = async (message) => {
 };
 
 async function run() {
-  await start(claim);
+  const initial = page.waitForResponse((r) => r.request().method() === "GET" && /^\/api\/investigations\/[^/]+$/.test(new URL(r.url()).pathname), { timeout: 15_000 });
+  const [, response] = await Promise.all([start(claim), initial]);
+  const run = await response.json();
+  const runPath = new URL(page.url()).pathname;
+  if (!response.ok() || runPath !== `/check/${run.runId}`) throw new Error("Could not load the submitted check");
   record("the message is on the page right away", (await text("[data-message]")).includes(claim.slice(0, 6)));
-  const saw = await page.locator("[data-point]").first().waitFor({ timeout: 90_000 }).then(() => true, () => false);
-  record("the points being checked show before the verdict", saw && (await page.locator("[data-verdict]").count()) === 0);
+  if (run.snapshot.reusedFrom) {
+    await page.locator("[data-verdict]").waitFor({ timeout: 5_000 });
+    record("cached result identifies the earlier check", run.status === "completed" && !!run.snapshot.reusedFrom.checkedAt && (await text("main footer")).includes("本次沿用"), "cached");
+  } else {
+    await page.locator("[data-point], [data-verdict], [data-stopped]").first().waitFor({ timeout: 90_000 });
+    const progress = await page.evaluate(() => !!document.querySelector("[data-point]") && !document.querySelector("[data-verdict], [data-stopped]"));
+    record("the points being checked show before the verdict", progress, "fresh");
+  }
 
   const over = page.locator('main[data-phase="complete"], main[data-phase="interrupted"]');
   await over.waitFor({ timeout: 5 * 60_000 }).catch(() => {});
