@@ -25,15 +25,14 @@ function imageBlock(url: string): Anthropic.ImageBlockParam {
   return { type: "image", source: { type: "base64", media_type: mediaType, data: match[2] } };
 }
 
-/** The router owns retries and fallback, so every SDK failure becomes a ProviderError kind it already understands. */
+/** Classify SDK API errors for the router, preserving cancellation. */
 function toProviderError(error: unknown): unknown {
-  if (error instanceof ProviderError || error instanceof Anthropic.APIUserAbortError) return error;
-  if (!(error instanceof Anthropic.APIError)) return error;
+  if (!(error instanceof Anthropic.APIError) || error instanceof Anthropic.APIUserAbortError) return error;
   const detail = `Anthropic API 调用失败：${error.status ? `HTTP ${error.status} ` : ""}${error.message}`;
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
     return new ProviderError("auth", detail, error);
   }
-  // 429 is per-minute throttling: fall through to the next provider without parking this one for 10 minutes.
+  // Treat 429 as temporary throttling and fall back without a cooldown.
   if (error instanceof Anthropic.RateLimitError) return new ProviderError("http", detail, error);
   if (error instanceof Anthropic.APIConnectionError) return new ProviderError("connect", detail, error);
   if (error.status === 402 || error.type === "billing_error" || isQuotaReply(error.message)) {
