@@ -16,6 +16,23 @@ import { weigh } from "./weigh.js";
 /** 剩下的时间不够再搜、再判一轮时，就用第一轮的结果。 */
 const SECOND_ROUND_NEEDS_MS = 60_000;
 
+/** 两轮按相同顺序核对同一组点。只有主要判断有进展且没有退步，才替换整份答案。 */
+function preferVerdict(first: Verdict, next: Verdict): Verdict {
+  const rank = (label: Verdict["label"]) => label === "unresolved" ? 0 : label === "disputed" ? 1 : 2;
+  let improved = rank(next.label) > rank(first.label);
+  if (rank(next.label) < rank(first.label)) return first;
+  for (const [i, previous] of first.points.entries()) {
+    if (!previous.point.main) continue;
+    const current = next.points[i]!;
+    if (rank(current.label) < rank(previous.label)) return first;
+    // 预测通常无法证实，但补搜可能找到足以驳斥它的原始证据。
+    const refuted = previous.point.kind === "forecast" && previous.label === "uncheckable" && current.label === "false";
+    if (refuted || rank(current.label) > rank(previous.label)) improved = true;
+    else if (previous.label !== current.label) return first;
+  }
+  return improved ? next : first;
+}
+
 type CheckInput = ExecutionBudget & ReadInput & {
   env: Record<string, string>;
   recorder?: RunRecorder;
@@ -67,7 +84,7 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
   };
   let verdict = await judge();
   // 判断下了、原句却对不上网页：多半是抄错，告诉它哪几句找不到，重抄一次。
-  if (verdict.quotesFailed && timeLeft() > SECOND_ROUND_NEEDS_MS) verdict = await judge(verdict.lostQuotes).catch(() => verdict);
+  if (verdict.quotesFailed && timeLeft() > SECOND_ROUND_NEEDS_MS) verdict = preferVerdict(verdict, await judge(verdict.lostQuotes).catch(() => verdict));
 
   const undecided = verdict.label === "unresolved" || verdict.label === "disputed" || verdict.points.some((p) => p.point.main && p.label === "unresolved");
   if (undecided && verdict.nextQueries.length && timeLeft() > SECOND_ROUND_NEEDS_MS) {
@@ -76,7 +93,7 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
     // 第二轮是加分项：搜不到、判不出，都退回第一轮的结果。
     try {
       await gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], ctx, keep);
-      if (state.pages.length > before) verdict = await judge();
+      if (state.pages.length > before) verdict = preferVerdict(verdict, await judge());
     } catch (error) {
       input.signal?.throwIfAborted();
       console.warn("[check] 第二轮没有完成，用第一轮的结果", error);
