@@ -112,6 +112,8 @@ export function fromPoints(points: PointVerdict[]): Verdict {
   return { label, points, answer, twist: "", advice: "", nextQueries: [], quotesFailed: false, lostQuotes: [] };
 }
 
+const WEIGHT: LabelKey[] = ["true", "mostly-true", "exaggerated", "false"];
+
 function uncertain(row: PointVerdict) {
   row.label = "unresolved";
   row.reason = row.evidence.length ? "这段原文只能提供背景，还不能证明这一点。" : "没找到能直接核实这一点的原句。";
@@ -134,7 +136,10 @@ export function combineRounds(first: Verdict, next: Verdict): Verdict {
       const evidence = [...b.evidence, ...a.evidence].sort((x, y) => y.page.date.localeCompare(x.page.date)).filter(e => !seen.has(e.quote) && seen.add(e.quote));
       return { ...b, evidence, missing: b.missing || a.missing };
     }
-    if (a.label !== b.label && !(TRUEISH.has(a.label) && TRUEISH.has(b.label))) {
+    // “大意没错”和“说重了”、“说重了”和“不属实”只差分量，以资料更全的后一次为准。
+    const near = (x: PointVerdict, y: PointVerdict) => Math.abs(WEIGHT.indexOf(x.label) - WEIGHT.indexOf(y.label)) === 1 &&
+      WEIGHT.includes(x.label) && WEIGHT.includes(y.label);
+    if (a.label !== b.label && !near(a, b)) {
       const conflict = { ...b, evidence: [...a.evidence, ...b.evidence], missing: "两次核查的结论不同，需要更直接的原始资料" };
       uncertain(conflict);
       return conflict;

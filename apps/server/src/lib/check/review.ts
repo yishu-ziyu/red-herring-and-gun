@@ -55,7 +55,7 @@ complete 仅当选中的原句合起来能证实本点 facts 的每个事实，�
 如果 complete 为假，但有一个原分句已独立、完整回答本点（反驳原主张时，已单独证明原主张有错），缺证的只是另外补充的分句，core 逐字复制该分句。删去任何条件、范围、转折、风险说明会导致误解时，core 留空。该句在 proof 中仍须有直接依据。
 当 requireCounter 为真，必须从直接引文逐字复制反例或明确否定原命题的短语到 counter。只说明“通常、主要”不能证明某个具体例外确实存在；找不到例外时留空并说明缺口。
 当 requireEvent 为真，event 要从同时写有答案年份的同一条引文逐字抄出所问事件的动作短语，不带年份。日期对应不同事件或只有准备阶段时留空并拒绝。
-current 为每点单独核对所问时间和地区。只问过去某时是否发生过时，核实当时的事实即可，无须证明今天仍有效。反过来问至今是否可用，过去实施过不能单独证明当前仍可用。非时效点填 true。不得把地方例子当全国规则，未指明城市时也不得默认用户在报道中的城市。核对分句的所有条件，不能用只说明缴费年限的引文证明停保时间。不同年份的节日、批次、票价、临时通知、预告不能说明本次安排。检查不通过的分句 proof 必须为空，并说明缺口。
+current 为每点单独核对所问时间和地区。只问过去某时是否发生过时，核实当时的事实即可，无须证明今天仍有效。反过来问至今是否可用，过去实施过不能单独证明当前仍可用；但已经生效的长期规定，被改掉之前一直有效，材料里没有更新或相反的说法时填 true，不能只因网页发布得早、没写到今年就填 false。非时效点填 true。不得把地方例子当全国规则，未指明城市时也不得默认用户在报道中的城市。核对分句的所有条件，不能用只说明缴费年限的引文证明停保时间。不同年份的节日、批次、票价、临时通知、预告不能说明本次安排。检查不通过的分句 proof 必须为空，并说明缺口。
 scopes 对每个标有 checkScope 的点，逐条列出它使用的每条引文的全局 id、region、lasting。同页不同句也须分别核对。region 只填原文限定的具体地方名称（包括标题或上下文里的“本市”所指），当地媒体转载全国政策不算地方限定，全国性或不限地区的原句留空。只限地方且地点不明填“当地”。lasting 只在原句确证已经生效、没有注明到期的长期规定，或稳定事实、历史事实时为 true。收费、班次、年度活动、试点、名额、预告、草案、未确认是否实施的报道都填 false。没有需要检查的引文时 scopes 填 []。
 复核缩短后的理由时，不能删掉适用地区、时间、否定、对象或风险条件。若有任何操作指导没有原句支持，或遗漏会影响安全的前提，advice 与 twist 均填 false。
 最后分别审查 advice 和 twist。每一项中所有确定陈述都能由已通过的原句推出才填 true。只要夹带引文未给出的日期、动作、数字、办理渠道、限定或额外推论，该项就填 false。缺证时 queries 给一到三条换个找法的公开主题检索词，排除个人信息和链接。`;
@@ -214,16 +214,20 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     const proof = check && facts.length === 1 && check.proof.every(ids => ids.length)
       ? [check.proof.flat()] : check?.proof ?? [];
     const proves = (i: number): Evidence[] => {
-      const cited = (proof[i] ?? []).map(id => entries[id]);
-      if (!cited.length || cited.some(x => x?.row !== row)) return [];
-      for (const id of new Set(proof[i])) {
+      // 复核时顺手多列了别的点的引文，不算本点的依据，也不因此作废本点自己的引文。
+      const ids = (proof[i] ?? []).filter(id => entries[id]?.row === row);
+      const cited = ids.map(id => entries[id]);
+      if (!cited.length) return [];
+      for (const id of new Set(ids)) {
         const scopes = review.scopes.filter(s => s.id === id);
         const scope = scopes.length === 1 ? scopes[0] : undefined;
         const problem = scopeGap(row.point, entries[id].e, scope, ctx.today, ctx.original, facts[i], check?.counter?.trim());
         if (problem) { scopeIssue = problem; return []; }
       }
       const evidence = cited.map(x => x.e);
-      if (!quantitiesMatch(facts[i], evidence)) {
+      // “并非人人都要干到63岁”只是否定原话，里面的数字看本点所有原句，不要求出自同一句。
+      const denies = i > 0 && /^(?:但|所以|因此|而)?(?:并非|不是|不等于|不代表|不能说明)/.test(facts[i]);
+      if (!quantitiesMatch(facts[i], denies ? row.evidence.filter(e => e.stance !== "background") : evidence)) {
         // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
         const confirmedDate = evidence.some(e => {
           const date = sameDayNotice(row.point, e, ctx.today);
@@ -234,7 +238,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
         if (!confirmedDate) { unverifiedValue = true; return []; }
       }
       // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
-      if (i > 0 && !/^(?:但|所以|因此|而)?(?:并非|不等于|不代表|不能说明)/.test(facts[i]) && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
+      if (i > 0 && !denies && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
           && evidence.every(e => /\p{Script=Han}/u.test(e.quote))) {
         const terms = [...facts[i].matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(m => m[1]);
         if (!terms.some(term => evidence.some(e => e.quote.includes(term)))) return [];

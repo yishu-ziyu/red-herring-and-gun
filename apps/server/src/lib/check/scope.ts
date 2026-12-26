@@ -16,7 +16,7 @@ export function currentSource(page: Evidence["page"], today: string) {
 
 const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|管制|停运|暂停.{0,14}运营|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
 const occasions = /元旦|春节|除夕|清明|劳动节|五一|端午|中秋|国庆|假期|暑运|春运|寒假|暑假|演出|赛事|节假日|活动|限行|班次|排班|票价|开放时间|holiday|schedule/i;
-const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
+const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|开放时间|开馆|闭馆|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
 
 export function scopedPoint(point: Point) {
   const text = point.quote + " " + point.claim;
@@ -112,7 +112,7 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
   if (period.historic) return "";
-  if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年.{0,24}(?:施行|实施|生效|执行)/.test(quote))) {
+  if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年(?:.{0,24}(?:施行|实施|生效|执行)|(?:\d{1,2}月)?(?:\d{1,2}日)?起)/.test(quote))) {
     return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
   }
   return "";
