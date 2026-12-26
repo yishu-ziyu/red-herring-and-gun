@@ -1,5 +1,17 @@
 /** MiniMax 和阶跃的套餐接口都用这种消息格式（最早是 Anthropic 定的）。真正调 Claude 的是 anthropic.ts。 */
-import { emptyReplyError, fetchModel, providerHttpError } from "./provider.js";
+import { emptyReplyError, fetchModel, ProviderError, providerHttpError } from "./provider.js";
+
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
+function imageBlock(label: string, url: string) {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url);
+  if (!match) return { type: "image", source: { type: "url", url } };
+  const mediaType = match[1]!.toLowerCase();
+  if (!IMAGE_TYPES.has(mediaType)) {
+    throw new ProviderError("http", `${label} 不支持的图片格式：${match[1]}`);
+  }
+  return { type: "image", source: { type: "base64", media_type: mediaType, data: match[2]! } };
+}
 
 export async function callMessages({
   label,
@@ -8,6 +20,7 @@ export async function callMessages({
   model,
   system,
   user,
+  images,
   maxTokens,
   extraBody = {},
   stream = false,
@@ -19,11 +32,15 @@ export async function callMessages({
   model: string;
   system: string;
   user: string;
+  images?: string[];
   maxTokens: number;
   extraBody?: Record<string, unknown>;
   stream?: boolean;
   signal?: AbortSignal;
 }): Promise<{ text: string }> {
+  const content = images?.length
+    ? [...images.map((url) => imageBlock(label, url)), { type: "text", text: user }]
+    : user;
   const response = await fetchModel(url, {
     method: "POST",
     headers: { "Content-Type": "application/json", "anthropic-version": "2023-06-01", ...headers },
@@ -31,7 +48,7 @@ export async function callMessages({
       model,
       max_tokens: maxTokens,
       system,
-      messages: [{ role: "user", content: user }],
+      messages: [{ role: "user", content }],
       ...extraBody,
       ...(stream ? { stream: true } : {}),
     }),

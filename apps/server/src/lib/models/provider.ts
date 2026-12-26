@@ -20,7 +20,7 @@ export interface ModelReply {
 }
 
 export interface ModelProvider {
-  id: "minimax" | "stepfun" | "anthropic";
+  id: "minimax" | "deepseek" | "stepfun" | "anthropic";
   vision: boolean;
   apiKeyEnv: string;
   configured(env: Record<string, string>): boolean;
