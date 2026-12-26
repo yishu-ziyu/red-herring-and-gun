@@ -115,7 +115,11 @@ export function combineRounds(first: Verdict, next: Verdict): Verdict {
   const selected = first.points.map((a, i) => {
     const b = next.points[i];
     if (!b || a.point.id !== b.point.id) return a;
-    if (a.point.kind === "forecast" && b.label === "false") return b;
+    // 未发生的事无法证实，不代表先前查到的反证失效。
+    if (a.point.kind === "forecast") {
+      if (b.label === "false") return b;
+      if (a.label === "false" && b.label === "uncheckable") return a;
+    }
     if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b;
     if (a.label === "unresolved") {
       const seen = new Set<string>();
