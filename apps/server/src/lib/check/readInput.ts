@@ -10,7 +10,8 @@ const MAX_LINKS = 3;
 /** 原话、图片里读出的字和链接里的文章，合起来最多给模型这么多。 */
 const MAX_PROMPT_CHARS = 20_000;
 const IMAGE_TIMEOUT_MS = 60_000;
-const URL_RE = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"'<>]+/g;
+// 网址后面常紧跟着中文，默认到中文为止；只有路径或参数里的 / 和 = 后面直接接中文（像 /wiki/水），才算网址的一部分。
+const URL_RE = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"'<>]+(?:(?<=:\/\/[^/\s]+\/[^\s]+[/=])[\u4e00-\u9fff]+[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"'<>]*)*/g;
 
 export class UnreadableMaterialError extends Error {
   constructor(readonly what: "image" | "link") {
