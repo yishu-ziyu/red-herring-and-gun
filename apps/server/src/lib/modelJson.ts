@@ -88,13 +88,13 @@ export class ModelOutputError extends Error {
 /** Live output must be complete and satisfy the job schema; never guess missing tokens. */
 export function parseModelJson(text: string, label: string, schema: object): unknown {
   let output: unknown;
-  const candidate = extractJsonObject(stripJsonNoise(text));
+  const candidate = extractJsonObject(text);
   try {
     try {
       output = JSON.parse(candidate);
     } catch {
       // 修复字符串内部未转义的双引号；解析后仍须通过字段校验。
-      output = JSON.parse(escapeUnescapedInnerQuotes(candidate));
+      output = JSON.parse(escapeUnescapedInnerQuotes(stripJsonNoise(candidate)));
     }
   } catch (error) {
     // 在解析错误中附上出错位置附近的内容，便于定位格式问题。
