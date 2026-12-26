@@ -8,7 +8,7 @@ import { defineConfig, loadEnv, type ProxyOptions } from "vite";
  * Share pages: `vite preview` asks Express for them like nginx does, because it adds the title and summary
  * that chat apps show; the dev server just serves the app.
  */
-function apiProxy(mode: string): Record<string, ProxyOptions> {
+function apiProxy(mode: string): ProxyOptions {
   const env = loadEnv(mode, process.cwd(), "");
   const target = (env.API_ORIGIN || process.env.API_ORIGIN || "http://127.0.0.1:3000").replace(/\/$/, "");
   const proxy: ProxyOptions = {
@@ -26,21 +26,20 @@ function apiProxy(mode: string): Record<string, ProxyOptions> {
       });
     },
   };
-  return { "/api": proxy };
+  return proxy;
 }
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss()],
-  resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "src"),
-      "@shared": path.resolve(import.meta.dirname, "shared"),
+export default defineConfig(({ mode }) => {
+  const proxy = apiProxy(mode);
+  return {
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: {
+        "@": path.resolve(import.meta.dirname, "src"),
+        "@shared": path.resolve(import.meta.dirname, "shared"),
+      },
     },
-  },
-  server: {
-    proxy: apiProxy(mode),
-  },
-  preview: {
-    proxy: { ...apiProxy(mode), "/s/": Object.values(apiProxy(mode))[0]! },
-  },
-}));
+    server: { proxy: { "/api": proxy } },
+    preview: { proxy: { "/api": { ...proxy }, "/s/": { ...proxy } } },
+  };
+});
