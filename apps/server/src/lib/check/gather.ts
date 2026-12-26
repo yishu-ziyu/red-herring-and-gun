@@ -215,7 +215,7 @@ async function readTargets(
     const open = (target: string) => readPageText(target, signal).catch(() => { ctx.signal?.throwIfAborted(); return null; });
     let read = await open(url);
     // 英文百科的复数条目有时只返回重定向提示。若原条目没有正文，才试读单数候选。
-    if (!read && !signal.aborted && plan.entities.includes(hit.title) && /^https:\/\/en\.wikipedia\.org\/wiki\/[A-Za-z_]{4,}[^sui]s$/.test(url)) {
+    if (!read && !signal.aborted && plan.entities.includes(hit.title) && /^https:\/\/en\.wikipedia\.org\/wiki\/[A-Za-z_]{2,}[^sui]s$/.test(url)) {
       url = url.slice(0, -1);
       read = await open(url);
     }

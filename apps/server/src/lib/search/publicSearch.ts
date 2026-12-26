@@ -28,7 +28,8 @@ export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[]
   if (parts.length > 1 && /^[a-z]{3,12}$/i.test(parts[1]) && /^[a-z]{3,12}$/i.test(parts[0])
       && entities.some(e => e.toLowerCase() === parts[0].toLowerCase())) {
     const joined = (parts[0] + parts[1]).toLowerCase();
-    if (!entities.some(e => e.toLowerCase() === joined)) entities.push(joined);
+    const compound = subject.toLowerCase() === parts.slice(0, 2).join(" ").toLowerCase() || candidates.some(q => q.toLowerCase().includes(joined));
+    if (compound && !entities.some(e => e.toLowerCase() === joined)) entities.push(joined);
   }
   // 目录常把日期当成最重要的词。保留原检索条件给正文排序，另找跨查询重复的主题词。
   const counts = new Map<string, number>();
@@ -138,6 +139,7 @@ export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promi
     const [first, second] = plan.keywords;
     // 长查询容易被地名和发布日期主导。先检索业务名及其短词，再加入完整条件。
     const newsQueries = new Set([plan.topic, zh]);
+    if (!plan.timeSensitive && first && plan.keywords[2]) newsQueries.add(first + " " + plan.keywords[2]);
     if (plan.timeSensitive) {
       if (plan.phrase) newsQueries.add(plan.phrase);
       if (plan.topic.length > 4) newsQueries.add(plan.topic.slice(0, 4));

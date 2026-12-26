@@ -198,6 +198,7 @@ async function run() {
     const pages = snapshot.sources.filter(s => s.material !== "user-intake" && s.reachable && s.materialId);
     const decisive = snapshot.claims.filter(c => NEEDS_QUOTE.includes(c.label) || c.label === 'answered');
     const used = decisive.length > 0 && decisive.every(c => {
+      if (!coversFacts(c)) return false;
       const has = role => c.evidence.some(e => e.quote && e.role === role && e.passage?.includes(e.quote) &&
         pages.some(s => s.id === e.sourceId && s.materialId === e.materialId));
       if (c.label === 'disputed') return has('support') && has('contradict');
@@ -234,7 +235,11 @@ async function run() {
   const previous = new URL(page.url()).pathname;
   await page.locator('[data-again]').click();
   await page.waitForURL(u => u.pathname.startsWith('/check/') && u.pathname !== previous);
-  await page.locator("[data-point]").first().waitFor({ timeout: 90_000 });
+  await page.locator("[data-point], [data-stopped], [data-clarify], [data-verdict]").first().waitFor({ timeout: 90_000 });
+  if (!await page.getByRole("button", { name: "停止", exact: true }).isVisible()) {
+    const ended = await current();
+    throw new Error(`Run ended before cancellation: ${ended.snapshot.interruptionReason ?? ended.status}`);
+  }
   await page.getByRole("button", { name: "停止" }).click();
   await page.locator("[data-stopped]").waitFor({ timeout: 15_000 });
   await shot("stopped");
@@ -249,6 +254,12 @@ async function run() {
     await shot('retried');
     await checkInputClasses();
   }
+}
+
+function coversFacts(point) {
+  const facts = (point.reason || "").split(/[。；;！？!?]|，(?!\d{3})|(?<=\p{Script=Han})(?:或者?|以及|并且)(?=\p{Script=Han}{2})/u).map(part => part.trim()).filter(Boolean);
+  return facts.length > 0 && facts.every((_, i) => point.evidence.some(e =>
+    (e.role === "support" || e.role === "contradict") && e.facts?.includes(i)));
 }
 
 // 批量验收从页面提交。预期和独立证据条件只在读回结果后使用，不发送给核查服务。
@@ -296,6 +307,7 @@ async function exerciseInputs(items) {
             s.sources.some(src => src.id === e.sourceId && src.materialId && src.materialId === e.materialId && src.material !== "user-intake"));
           const grounded = s.claims.every(c => {
             if (c.calculation) return c.reason.includes(c.calculation.equation) && body.includes(c.calculation.equation);
+            if ((NEEDS_QUOTE.includes(c.label) || c.label === "answered") && !coversFacts(c)) return false;
             const has = role => c.evidence.some(e => e.role === role && e.quote);
             if (c.label === "false") return has("contradict");
             if (["answered", "true", "mostly-true"].includes(c.label)) return has("support");
@@ -303,6 +315,8 @@ async function exerciseInputs(items) {
             return !NEEDS_QUOTE.includes(c.label) || has("support") || has("contradict");
           });
           const problems = [];
+          if (s.conclusion && !["unresolved", "disputed", "opinion", "uncheckable"].includes(label) &&
+              !s.claims.some(c => c.reason && heading.includes(c.reason))) problems.push("unbound summary");
           if (!labels.includes(label)) problems.push("outcome");
           if (s.reusedFrom) problems.push("cached");
           if (count && s.claims.length !== count) problems.push("point count");
