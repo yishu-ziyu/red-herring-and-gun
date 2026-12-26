@@ -4,7 +4,7 @@ import { normalizePublishedDate } from "../../../../shared/investigation/sourceD
 import { canonicalizeUrl, isPublicHttpUrl } from "../publicWeb.js";
 import { callProvider, configuredProviders, type SearchSource } from "../search/providers.js";
 import { readPageText } from "../sourceContent.js";
-import { publicSearch, type PublicPlan } from "../search/publicSearch.js";
+import { publicPlan, publicSearch, type PublicPlan } from "../search/publicSearch.js";
 import { relevantPassage } from "./passage.js";
 import type { Page } from "./types.js";
 
@@ -160,18 +160,26 @@ export async function gather(
     if (mode !== "fallback") throw new SearchUnavailableError(["候选网页均未读到正文"]);
     for (const attempted of targets.slice(0, limits.most)) have.add(attempted.url);
   }
-  if (mode === "public" || mode === "fallback") {
-    const signal = ctx.signal ?? new AbortController().signal;
-    const extra = await publicSearch(plan, signal);
-    if (!extra.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
-    const fallback = rank(extra, have, focus, plan.entities);
-    if (targets.length && !fallback.length) throw new SearchUnavailableError(["原始网页均无法读取，补查未取得新来源"]);
-    targets = fallback;
+  if (mode !== "public" && mode !== "fallback") return [];
+  const signal = ctx.signal ?? new AbortController().signal;
+  // 目录有响应、找到了候选、读到了正文是三个不同条件。一次放宽检索，仍然只用公开主题。
+  const wider = publicPlan({ field: plan.field, zh: plan.zh.split(" ")[0] ?? "", en: plan.subject || plan.en.split(" ").slice(0, 2).join(" "), subject: plan.subject }, []);
+  let responded = false;
+  let unreadable = targets.length > 0;
+  for (const attempt of [plan, wider]) {
+    if (!attempt || (attempt === wider && (ctx.deadlineMs ?? Infinity) - Date.now() < 15_000)) break;
+    signal.throwIfAborted();
+    const extra = await publicSearch(attempt, signal);
+    responded ||= extra.length > 0;
+    const candidates = rank(extra, have, focus, attempt.entities).slice(0, limits.most);
+    if (!candidates.length) continue;
+    const pages = await readTargets(candidates, focus, queries, { ...ctx, plan: attempt }, onPage);
+    if (pages.length) return pages;
+    unreadable = true;
+    for (const failed of candidates) have.add(failed.url);
   }
-  if (!targets.length) return [];
-  const pages = await readTargets(targets.slice(0, limits.most), focus, queries, ctx, onPage);
-  if (!pages.length) throw new SearchUnavailableError(["候选网页均未读到正文"]);
-  return pages;
+  if (unreadable || !responded) throw new SearchUnavailableError([unreadable ? "候选网页均未读到正文" : "公开检索暂时不可用"]);
+  return [];
 }
 
 async function readTargets(
