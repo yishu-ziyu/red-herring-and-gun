@@ -77,9 +77,9 @@ function numbers(text: string) {
     return (whole + fraction.slice(0, offset).padEnd(offset, "0")).replace(/^(-?)0+(?=\d)/, "$1") + (tail ? "." + tail : "");
   });
 }
-export function quantitiesMatch(text: string, evidence: Evidence[], said = "") {
+export function quantitiesMatch(text: string, evidence: Evidence[]) {
   const raw = evidence.map(e => e.quote).join("\n");
-  const values = new Set([...numbers(raw), ...numbers(said)]);
+  const values = new Set(numbers(raw));
   // 比例 0.02 与 2% 等值。仅在原句确实描述比例、倍数时用于比较。
   if (/\b(?:of|times|ratio|fraction|x)\b|×|比例|占|倍|的\s*0\./i.test(raw)) {
     for (const n of [...values]) {
@@ -119,6 +119,9 @@ export function agedBasis(rows: PointVerdict[], today: string): string | undefin
     .map(e => e.page.date ? e.page.date.slice(0, 4) + " 年" : "未标日期")));
   if (years.size) return `部分依据的网页发布较早或未标日期（${[...years].sort().join("、")}），请留意适用地区和时间。`;
 }
+
+/** 繁体原句和简体理由逐字对不上，词面比对只用于简体。 */
+const TRADITIONAL = /[體鹼與對會這個們為說麼藥醫錯誤觀國無應經過發現]/;
 
 export function factsOf(reason: string) {
   return reason.split(/[。；;！？!?]|，(?!\d{3})|(?<=\p{Script=Han})(?:或者?|以及|并且)(?=\p{Script=Han}{2})/u).map(part => part.trim()).filter(Boolean);
@@ -213,8 +216,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     // 仅一个分句时，复核者偶尔会把两条依据各放一个数组。此时归属唯一，多分句仍须逐项对齐。
     const proof = check && facts.length === 1 && check.proof.every(ids => ids.length)
       ? [check.proof.flat()] : check?.proof ?? [];
-    const pointQuotes = [...new Set(proof.flat())].filter(id => entries[id]?.row === row).map(id => entries[id].e);
-    const rebuts = row.label === "false" || row.label === "exaggerated";
+    const earlier: Evidence[] = [];
     const proves = (i: number): Evidence[] => {
       // 复核时顺手多列了别的点的引文，不算本点的依据，也不因此作废本点自己的引文。
       const ids = (proof[i] ?? []).filter(id => entries[id]?.row === row);
@@ -227,9 +229,9 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
         if (problem) { scopeIssue = problem; return []; }
       }
       const evidence = cited.map(x => x.e);
-      // 数字可以出自本点另一分句的原句，页面会把这些原句一并列出。反驳时复述原话里的日期、数量，不算新增事实。
-      const known = [...evidence, ...pointQuotes];
-      if (!quantitiesMatch(facts[i], known, rebuts ? row.point.quote : "")) {
+      // 否定原话时可引用前文已逐句核过的数字，不能拿被剔除或未验证的材料补证。
+      const denies = i > 0 && /^(?:但|所以|因此|而)?(?:并非|不是|不等于|不代表|也?不能(?:说明|据此|因此))/.test(facts[i]);
+      if (!quantitiesMatch(facts[i], denies ? [...earlier, ...evidence] : evidence)) {
         // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
         const confirmedDate = evidence.some(e => {
           const date = sameDayNotice(row.point, e, ctx.today);
@@ -239,6 +241,13 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
         });
         if (!confirmedDate) { unverifiedValue = true; return []; }
       }
+      // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
+      if (i > 0 && !denies && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
+          && evidence.every(e => /\p{Script=Han}/u.test(e.quote) && !TRADITIONAL.test(e.quote))) {
+        const terms = [...facts[i].matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(m => m[1]);
+        if (!terms.some(term => evidence.some(e => e.quote.includes(term)))) return [];
+      }
+      earlier.push(...evidence);
       return evidence;
     };
     const aligned = !!check && proof.length === facts.length;
@@ -274,11 +283,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       row.label === "false" && aligned && proven.some(e => !e.length)
       ? trimReason(row.reason, proven, check.complete ? undefined : check.core ?? "") : undefined;
     const shown = trimmed ? trimmed.facts : shortened ? [core] : facts.map((_, i) => i);
-    const listed = shown.flatMap(i => proven[i] ?? []);
-    // 去掉半句时它的原句也不再列出，留下的数字仍要在列出的原句里找得到。
-    const traced = !(trimmed || shortened) || shown.every(i => quantitiesMatch(facts[i], listed, rebuts ? row.point.quote : ""));
-    if (!traced) unverifiedValue = true;
-    const covered = aligned && traced && shown.every(i => proven[i].length);
+    const covered = aligned && shown.every(i => proven[i].length);
     if (covered) {
       unverifiedValue = false;
       shown.forEach((from, to) => { for (const e of new Set(proven[from])) (e.facts ??= []).push(to); });
