@@ -6,7 +6,8 @@ import type { InvestigationSnapshot } from "../../../../shared/investigation/sch
 import type { ExecutionBudget } from "../executionBudget.js";
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
-import type { ReadInput } from "./readInput.js";
+import { relevantPassage } from "./passage.js";
+import { promptOf, type ReadInput } from "./readInput.js";
 import { verdictWithoutSearch, verifyDraft } from "./verify.js";
 import { toSnapshot, type CheckState } from "./snapshot.js";
 import type { Page, Verdict } from "./types.js";
@@ -25,7 +26,7 @@ type CheckInput = ExecutionBudget & ReadInput & {
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 
 export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot> {
-  const { message, prompt, linkedPages, recorder } = input;
+  const { message, linkedPages, recorder } = input;
   const ctx = { env: input.env, signal: input.signal, deadlineMs: input.deadlineMs };
   const state: CheckState = { message, phase: "received", points: [], pages: [], linkedPages, notice: input.notice };
   const publish = (change: Partial<CheckState>) => {
@@ -47,7 +48,7 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
 
   for (const page of linkedPages) page.materialId ??= recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title } });
   publish({});
-  const { points, queries, notice = "" } = await understand(prompt, today(), ctx).catch((error) => {
+  const { points, queries, notice = "" } = await understand(promptOf(message, linkedPages), today(), ctx).catch((error) => {
     input.signal?.throwIfAborted();
     console.warn("[check] 读懂这一步失败，整段当成一点继续", error);
     return wholeMessageAsPoint(message);
@@ -57,6 +58,8 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
   if (!queries.length) return finish(verdictWithoutSearch(points));
 
   const focus = points.map((p) => p.claim);
+  for (const page of linkedPages) page.passage = relevantPassage(page.text, focus);
+  const prompt = promptOf(message, linkedPages);
   publish({ phase: "investigating" });
   await gather(queries, focus, linkedPages, ctx, keep);
   publish({ phase: "judging" });
