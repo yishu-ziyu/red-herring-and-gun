@@ -13,7 +13,7 @@ export function currentSource(page: Evidence["page"], today: string) {
   return Number.isFinite(age) && age >= -86_400_000 && age <= 365 * 86_400_000 && !page.site.endsWith(".wikipedia.org");
 }
 
-const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
+const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|交通管制|停运|暂停运营|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
 const occasions = /元旦|春节|除夕|清明|劳动节|五一|端午|中秋|国庆|假期|暑运|春运|寒假|暑假|演出|赛事|节假日|活动|限行|班次|排班|票价|开放时间|holiday|schedule/i;
 const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
 
