@@ -1,5 +1,5 @@
 /** 第四步：程序核对模型的草稿。引文要在网页里逐字找得到，标签要有对应方向的引文撑着，否则退回查不清。 */
-import type { LabelKey } from "../../../../shared/domain/labels.js";
+import { labelText, type LabelKey } from "../../../../shared/domain/labels.js";
 import { verbatimQuote } from "../../../../shared/investigation/quote.js";
 import type { Evidence, Page, Point, PointVerdict, Verdict } from "./types.js";
 import type { Draft } from "./weigh.js";
@@ -87,13 +87,15 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
   const failed = verdicts.filter((v) => v.point.main && v.label === "unresolved" && (draftedLabel(v) ?? "unresolved") !== "unresolved");
-  // 退回查不清时，模型写的那几句话也跟着作废。没发生的事，模型却当真的写，也作废。
-  const keepWords = draft.label === "unresolved" || (label !== "unresolved" && !(label === "uncheckable" && TRUEISH.has(draft.label)));
-  const fallback = label === "uncheckable" ? NOT_FACT.forecast.reason : UNSETTLED_ANSWER;
+  // 总结和建议属于原标签，改判后只使用核对过的主要分点。
+  const keepWords = label === draft.label;
+  const main = verdicts.some((v) => v.point.main) ? verdicts.filter((v) => v.point.main) : verdicts;
+  const reasons = main.filter((v) => v.label === label || label === "partly-true").map((v) => v.reason.trim()).filter(Boolean);
+  const fallback = label === "unresolved" ? UNSETTLED_ANSWER : [...new Set(reasons)].join("") || `这段话${labelText(label)}。`;
   const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
   return {
     label,
-    answer: ((keepWords ? draft.answer : fallback) || verdicts[0]!.reason).trim(),
+    answer: (keepWords && draft.answer.trim()) || fallback,
     twist: hasTwist ? draft.twist.trim() : "",
     advice: keepWords ? draft.advice.trim() : "",
     points: verdicts,
