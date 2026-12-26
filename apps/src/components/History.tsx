@@ -4,7 +4,8 @@ import { History as Clock, Trash2, X } from "lucide-react";
 import { labelText } from "@shared/domain/labels";
 import { deleteRun, isOver, loadHistory, type HistoryRow } from "@/lib/api";
 import { dayOf, messageOf, TONE_TEXT, toneOf } from "@/lib/present";
-import { hrefOf, navigate } from "@/lib/route";
+import { forgetRun } from "@/lib/draft";
+import { currentRoute, hrefOf, navigate } from "@/lib/route";
 import { cx, Problem } from "./ui";
 
 const STATE = (row: HistoryRow) => (row.status === "completed" ? "" : row.status === "clarify" ? "待补充" : isOver(row.status) ? "没查完" : "正在查");
@@ -15,20 +16,40 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
   const [error, setError] = useState("");
   const [asking, setAsking] = useState("");
 
+  const [removing, setRemoving] = useState("");
   useEffect(() => {
+    setRows(null);
     if (!open) { dialog.current?.close(); return; }
     dialog.current?.showModal();
     setError("");
     setAsking("");
-    loadHistory().then(setRows, (e: Error) => setError(e.message));
   }, [open]);
 
+  useEffect(() => {
+    if (!open || removing) return;
+    let active = true;
+    loadHistory().then((list) => { if (active) setRows(list); }, (e: Error) => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [open, removing]);
+
   const remove = async (row: HistoryRow) => {
+    if (removing) return;
+    setRemoving(row.runId);
+    setError("");
     try {
       await deleteRun(row.runId);
+      forgetRun(row.runId);
+      const route = currentRoute();
+      if (route.view === "check" && route.id === row.runId) {
+        onClose();
+        navigate({ view: "home" }, true);
+      }
       setRows((list) => list?.filter((item) => item.runId !== row.runId) ?? null);
     } catch (e) {
-      setError((e as Error).message);
+      if (dialog.current?.open) setError((e as Error).message);
+    } finally {
+      setAsking("");
+      setRemoving("");
     }
   };
 
@@ -36,7 +57,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
     <dialog
       ref={dialog}
       aria-label="查过的"
-      onClose={onClose}
+      onClose={() => { if (!dialog.current?.open) onClose(); }}
       onClick={(event) => { if (event.target === dialog.current) onClose(); }}
       className="m-0 ml-auto h-dvh max-h-none w-full max-w-[420px] bg-paper shadow-2xl text-ink open:animate-arrive"
     >
@@ -46,6 +67,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
           <button type="button" aria-label="关闭" onClick={onClose} className="-mr-2 grid size-11 place-items-center rounded-[10px] hover:bg-ink/5"><X className="size-5" aria-hidden /></button>
         </div>
         {error ? <Problem>{error}</Problem> : null}
+        {!rows && !error ? <p role="status" className="text-sm text-soft">正在读取记录…</p> : null}
         {rows && !rows.length ? <div className="mt-20 text-center"><Clock className="mx-auto mb-4 size-7 text-soft" aria-hidden /><p className="font-medium">还没有核查记录</p><p className="mt-1 text-sm text-soft">查过的内容仅在这个浏览器可见。</p></div> : null}
         <ul>
           {rows?.map((row) => (
@@ -61,10 +83,10 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}
                 </span>
               </a>
-              {asking === row.runId ? (
+              {removing === row.runId ? <span role="status" className="mt-4 text-sm text-soft">正在删除</span> : asking === row.runId ? (
                 <button type="button" autoFocus onBlur={() => setAsking("")} onClick={() => void remove(row)} className="mt-2 min-h-11 shrink-0 px-3 text-sm font-semibold text-no underline underline-offset-4">确认删除</button>
               ) : isOver(row.status) ? (
-                <button type="button" aria-label={`删除：${messageOf(row.claim).slice(0, 20)}`} onClick={() => setAsking(row.runId)} className="mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] text-soft hover:bg-ink/5 hover:text-no">
+                <button type="button" disabled={Boolean(removing)} aria-label={`删除：${Array.from(messageOf(row.claim)).slice(0, 20).join("")}`} onClick={() => setAsking(row.runId)} className="mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] text-soft hover:bg-ink/5 hover:text-no">
                   <Trash2 className="size-4" aria-hidden />
                 </button>
               ) : null}

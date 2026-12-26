@@ -10,7 +10,7 @@ const LOOK = {
   quiet: "text-soft hover:bg-ink/5 hover:text-ink",
 };
 /** 所有能点的东西至少 44px 高，手指点得准。 */
-export const buttonClass = (look: keyof typeof LOOK = "plain", extra = "") =>
+const buttonClass = (look: keyof typeof LOOK = "plain", extra = "") =>
   cx("inline-flex min-h-11 min-w-11 max-w-full shrink-0 items-center justify-center gap-2 rounded-[9px] px-4 text-[0.9375rem] font-medium break-keep transition-colors [&_svg]:shrink-0 disabled:cursor-not-allowed disabled:bg-line disabled:text-soft", LOOK[look], extra);
 
 export function Button({ look, className, ...props }: ComponentProps<"button"> & { look?: keyof typeof LOOK }) {
