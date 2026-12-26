@@ -14,8 +14,9 @@ export const TONE_MARK: Record<Tone, string> = {
 
 /** 旧版把读图结果、追问说明拼在原话后面。 */
 export function messageOf(originalClaim: string): string {
-  const own = originalClaim.split("【用户上传材料的真实工具预处理结果】")[0]!.split("（同一条核查的追问")[0]!.trim();
-  return !own || own.startsWith("请核查用户上传的") ? "（图片）" : own;
+  const [own, marker] = originalClaim.split(/(?:^|\r?\n)(【用户上传材料的真实工具预处理结果】(?=\s|$)|（同一条核查的追问[^）\n]*）)/, 2);
+  const text = own.trim();
+  return !text || (marker && text.startsWith("请核查用户上传的")) ? "（图片）" : text;
 }
 
 export function dayOf(value: string | number | undefined): string {
@@ -34,8 +35,8 @@ const labelOf = (row: { label?: string; judgment: InvestigationClaim["judgment"]
 
 /** 点开就跳到网页里那句话。引文开头取一小段：太长时网页里一个换行就对不上了。 */
 function hrefTo(source: InvestigationSource, quote: string): string {
-  const start = quote.split(/[\n，。；：、！？,.;:!?]/).find((part) => part.trim().length >= 6)?.trim().slice(0, 24);
-  return start && !source.url.includes("#") ? `${source.url}#:~:text=${encodeURIComponent(start)}` : source.url;
+  const start = quote.split(/[\n，。；：、！？,.;:!?]/).find((part) => part.trim().length >= 6)?.trim();
+  return start && !source.url.includes("#") ? `${source.url}#:~:text=${encodeURIComponent(Array.from(start).slice(0, 24).join("").replace(/[\uD800-\uDFFF]/gu, "�"))}` : source.url;
 }
 
 export function pointsOf(snapshot: Snapshot): PointView[] {
@@ -96,7 +97,16 @@ const weight = (label: LabelKey | null | undefined) => { const i = label ? WORST
 export function replyText(snapshot: Snapshot, shareUrl = ""): string {
   const verdict = verdictOf(snapshot);
   if (!verdict) return "";
-  const quote = pointsOf(snapshot).sort((a, b) => Number(b.harmful) - Number(a.harmful) || weight(a.label) - weight(b.label)).flatMap((point) => point.quotes).find((q) => q.role !== "background");
+  // 争议或无法判断时，单引一方会误导。混合结论优先说明哪里有误。
+  const direction = verdict.harmful || ["false", "exaggerated", "partly-true"].includes(verdict.label) ? "contradict"
+    : ["true", "mostly-true"].includes(verdict.label) ? "support" : null;
+  const quote = pointsOf(snapshot)
+    .filter((point) => (!verdict.harmful || point.harmful) && (direction === "support"
+      ? point.label === "true" || point.label === "mostly-true"
+      : point.label === "false" || point.label === "exaggerated" || point.label === "partly-true"))
+    .sort((a, b) => weight(a.label) - weight(b.label))
+    .flatMap((point) => point.quotes)
+    .find((q) => q.role === direction && q.source.material !== "user-intake");
   return [
     verdict.harmful ? `我查了一下，这段话别照做，${doNotFollow(snapshot)!.why}。` : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
     verdict.answer,
