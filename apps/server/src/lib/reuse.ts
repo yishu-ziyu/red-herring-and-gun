@@ -11,14 +11,13 @@ export function findReusableResult(runs: RunService, message: string, now = Date
   const key = message.trim();
   if (!key || /https?:\/\//i.test(key)) return null;
   const since = now - REUSE_WINDOW_MS;
-  for (const candidate of runs.listReuseCandidates(since)) {
-    if (candidate.message !== key) continue;
-    const result = runs.getResult(candidate.runId);
+  for (const runId of runs.listReuseCandidates(key, since)) {
+    const result = runs.getResult(runId);
     const snapshot = result?.snapshot;
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
     if (!snapshot || snapshot.originalClaim !== key || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
     try {
-      createRunRecorder(candidate.runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
+      createRunRecorder(runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
     } catch {
       continue;
     }

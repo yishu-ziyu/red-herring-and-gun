@@ -66,6 +66,9 @@ export function openDatabase(): DatabaseSync | null {
   return db;
 }
 
+/** 查询和索引共用表达式，坏掉的旧输入不参与复用，也不阻止建索引。 */
+export const REUSE_CLAIM_SQL = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$.claim') END`;
+
 /** 表结构与迁移版本；只增不改，改结构先加一条新迁移。 */
 function migrate(db: DatabaseSync): void {
   db.exec(`
@@ -251,5 +254,9 @@ function migrate(db: DatabaseSync): void {
     }
   }
 
+  if (current < 7) {
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_inputs_claim ON run_inputs(${REUSE_CLAIM_SQL}, runId)`);
+    db.prepare("INSERT OR IGNORE INTO schema_version (version, appliedAt) VALUES (7, ?)").run(new Date().toISOString());
+  }
 }
 
