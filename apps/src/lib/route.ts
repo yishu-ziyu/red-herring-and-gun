@@ -9,7 +9,7 @@ export type Route =
 
 const VIEWS: Record<string, Exclude<Route["view"], "home">> = { check: "check", run: "check", result: "check", sample: "sample", s: "share" };
 
-function read(): Route {
+export function currentRoute(): Route {
   const [, first = "", id = ""] = window.location.pathname.split("/");
   const view = VIEWS[first];
   return view && id ? { view, id: decodeURIComponent(id) } : { view: "home" };
@@ -22,16 +22,17 @@ export function hrefOf(route: Route): string {
 
 const CHANGED = "rhg:navigate";
 
-export function navigate(route: Route) {
-  window.history.pushState(null, "", hrefOf(route));
+export function navigate(route: Route, replace = false) {
+  if (replace) window.history.replaceState(null, "", hrefOf(route));
+  else window.history.pushState(null, "", hrefOf(route));
   window.dispatchEvent(new Event(CHANGED));
   window.scrollTo({ top: 0 });
 }
 
 export function useRoute(): Route {
-  const [route, setRoute] = useState(read);
+  const [route, setRoute] = useState(currentRoute);
   useEffect(() => {
-    const update = () => setRoute(read());
+    const update = () => setRoute(currentRoute());
     window.addEventListener("popstate", update);
     window.addEventListener(CHANGED, update);
     return () => {
