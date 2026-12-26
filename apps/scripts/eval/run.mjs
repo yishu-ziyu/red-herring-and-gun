@@ -25,7 +25,7 @@ async function check({ id, claim, expect }) {
       if (!stream.ok) throw new Error(`进度请求失败 (${stream.status})`);
       await stream.body.pipeTo(new WritableStream());
     } catch (error) {
-      if (signal.aborted || attempt) throw error;
+      if (signal.aborted) throw error;
     }
     const result = await fetch(path, { headers, signal });
     if (!result.ok) throw new Error(`读取结果失败 (${result.status})`);
