@@ -19,6 +19,7 @@ if (process.env.NODE_ENV === "production" && !sessionSecretFromEnv()) {
 }
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST?.trim() || "0.0.0.0";

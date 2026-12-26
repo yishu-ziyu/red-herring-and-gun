@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import type { CheckQuotaView } from "../../../shared/quota.js";
 import { ensureGuest, headerValue, identifyGuest, writeGuestCookie } from "./guestIdentity.js";
-import { guestDailyLimit, quotaUsage, reserveQuota, unmeteredReservation, type Reservation } from "./quotaLedger.js";
+import { guestDailyLimit, quotaUsage, reserveCheckQuota, unmeteredReservation, type Reservation } from "./quotaLedger.js";
 
 /**
  * 只在生产环境限额；本机开发不拦。
@@ -32,14 +32,23 @@ function isMetered(req: Request): boolean {
 export function reserveFreeCheck(req: Request, res: Response): Reservation | null {
   if (!isMetered(req)) return unmeteredReservation();
   const guest = identifyGuest(req);
-  const reservation = reserveQuota(guest, "check");
+  const result = reserveCheckQuota(guest);
   const usage = quotaUsage(guest, "check");
   writeGuestCookie(res, guest.id, usage.day, usage.used);
-  if (!reservation) {
-    res.status(429).json({ message: "今天的免费核查用完了，明天再来" });
+  if (!result.ok) {
+    if (result.reason === "ip-busy") {
+      res.setHeader("Retry-After", "5");
+      res.status(503).json({ message: "当前同一网络下同时核查的请求较多，原话还在输入框里。请等几秒再试，这次不扣次数。" });
+      return null;
+    }
+    const message =
+      result.reason === "global"
+        ? "今天的免费核查总额度已用完，明天再来"
+        : "今天的免费核查用完了，明天再来";
+    res.status(429).json({ message });
     return null;
   }
-  return reservation;
+  return result.reservation;
 }
 
 export function checksQuotaHandler(req: Request, res: Response) {

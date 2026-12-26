@@ -8,6 +8,12 @@
 
 export const GUEST_DAILY_CHECKS = 2;
 export const IP_DAILY_CHECKS = 20;
+/** 全站每日免费核查总上限，防止分布式刷爆上游模型与搜索额度。 */
+export const GLOBAL_DAILY_CHECKS = 150;
+/** 单 IP 每日最多允许多少次「取消 / 待补充」免费退还额度；超出后照常计次，堵住 0 扣次刷接口。 */
+export const IP_DAILY_FREE_REFUNDS = 10;
+/** 单 IP 允许同时进行中的最大核查数，防止单人占满全站并发槽位。 */
+export const MAX_CONCURRENT_CHECKS_PER_IP = 3;
 
 /** 分享链接：每个访客每天最多建几条、整条来源 IP 每天最多建几条。建分享不花模型钱，只防有人批量刷链接。 */
 export const GUEST_DAILY_SHARES = 20;
