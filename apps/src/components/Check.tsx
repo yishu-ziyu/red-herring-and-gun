@@ -1,11 +1,13 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话先出现，结论长在它旁边。 */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as Collapsible from "@radix-ui/react-collapsible";
-import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Link2, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
+import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Globe2, Link2, ListChecks, RotateCcw, Scale, Square, TriangleAlert } from "lucide-react";
 import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
-import { dayOf, messageOf, openedPages, pointsOf, replyText, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
+import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
 import { editRun, rememberAgain, useDraft } from "@/lib/draft";
 import { navigate } from "@/lib/route";
+import { AgentLoader, type AgentLoaderState } from "./AgentLoader";
+import { ChainOfThought, ChainOfThoughtStep, SourceChipStrip, TextShimmer, type StepStatus } from "./ChainOfThought";
 import { LONG_MESSAGE, Message } from "./Message";
 import "./report.css";
 import { PageList } from "./Pages";
@@ -86,6 +88,13 @@ function stageName(snapshot: Snapshot) {
   }
 }
 
+function loaderStateOf(snapshot: Snapshot, stopping: boolean): AgentLoaderState {
+  if (stopping) return "waiting";
+  if (snapshot.activity === "supplement" || snapshot.activity === "review") return "working";
+  if (snapshot.phase === "investigating") return "working";
+  return "thinking";
+}
+
 /** 几点是一起查的，不是查完一点再查下一点，所以进度只有一条，不给每一点编一个。 */
 function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run: Run }) {
   const [error, setError] = useState("");
@@ -103,43 +112,152 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
       setRequested(false);
     }
   };
+
+  const decomposed = points.length > 0 || snapshot.phase !== "received";
+  const judging = snapshot.phase === "judging";
+  const supplementing = snapshot.activity === "supplement";
+
+  const step1Status: StepStatus = decomposed ? "complete" : "active";
+  const step2Status: StepStatus = supplementing
+    ? "active"
+    : judging
+      ? "complete"
+      : decomposed
+        ? "active"
+        : "pending";
+  const step3Status: StepStatus = judging && !supplementing ? "active" : "pending";
+
+  const searchDesc = supplementing
+    ? "已保留找到的资料，正在换个角度补查缺少的依据…"
+    : read.length
+      ? `已读取 ${read.length} 个公开网页，准备对照原文出处`
+      : step2Status === "active"
+        ? "正在全网检索权威出处与原始报道…"
+        : "等待核查点整理完成";
+
+  const judgeDesc =
+    step3Status === "active"
+      ? snapshot.activity === "review"
+        ? "逐句复核引文出处，确认原句能直接证明结论…"
+        : snapshot.activity === "recheck"
+          ? "正在比对补查到的新依据…"
+          : "正在对照已读网页，逐点核验真假与误导之处…"
+      : "查找依据完成后开始逐点核对";
+
   return (
     <>
-      <section data-progress data-activity={snapshot.activity ?? snapshot.phase}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h1 aria-current="step" className="flex min-w-0 items-center gap-2 text-base font-semibold">
-            <LoaderCircle className="size-4 shrink-0 text-brand motion-safe:animate-spin" aria-hidden />
-            {stopping ? "正在停止" : step}
+      <section
+        data-progress
+        data-activity={snapshot.activity ?? snapshot.phase}
+        aria-busy="true"
+        className="surface-progress corner-smooth animate-arrive overflow-hidden rounded-[20px]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 border-b border-line/80 px-4 py-3.5 sm:px-5">
+          <h1 aria-current="step" className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
+            <AgentLoader state={loaderStateOf(snapshot, stopping)} size={26} />
+            <TextShimmer active={!stopping}>{stopping ? "正在停止" : step}</TextShimmer>
           </h1>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2.5">
             <span className="text-sm whitespace-nowrap text-soft tabular-nums">已用 <Seconds since={run.createdAt} /> 秒</span>
-            <Button disabled={stopping} onClick={stop}>停止</Button>
+            <Button look="plain" className="px-3 text-sm" disabled={stopping} onClick={stop}>
+              <Square className="size-3 fill-current text-soft" aria-hidden />
+              停止
+            </Button>
           </div>
         </div>
-        {!stopping ? <p className="mt-1 text-sm text-soft">{snapshot.activity === "review" ? "逐句检查原文能否证明答案。" : snapshot.activity === "supplement" ? "已保留找到的资料，正在换个角度查。" : ""}离开后会继续查，稍后可在“查过的”里查看。</p> : null}
-        {error ? <div className="mt-3"><Problem>{error}</Problem></div> : null}
-        {read.length ? (
-          <Collapsible.Root className="mt-2">
-            <Collapsible.Trigger data-progress-sources className="group flex min-h-11 items-center gap-2 text-sm text-soft hover:text-ink">
-              已打开 {read.length} 个网页
-              <ChevronDown className="size-4 shrink-0 transition-transform duration-180 group-data-[state=open]:rotate-180" aria-hidden />
-            </Collapsible.Trigger>
-            <Collapsible.Content><PageList pages={read} /></Collapsible.Content>
-          </Collapsible.Root>
-        ) : null}
+
+        <div className="px-4 py-4 sm:px-5">
+          {error ? <div className="mb-3"><Problem>{error}</Problem></div> : null}
+          <ChainOfThought>
+            <ChainOfThoughtStep
+              icon={ListChecks}
+              status={step1Status}
+              label="梳理核查要点"
+              description={decomposed ? `已拆出 ${points.length || 1} 个需要逐条核对的说法` : "正在读懂原话并拆出可核对的说法…"}
+            />
+            <ChainOfThoughtStep
+              icon={Globe2}
+              status={step2Status}
+              label={supplementing ? "补查缺少的依据" : "全网查找依据"}
+              description={searchDesc}
+            >
+              {read.length ? (
+                <div className="flex flex-col gap-2">
+                  <SourceChipStrip domains={read.map(siteOf)} />
+                  <Collapsible.Root>
+                    <Collapsible.Trigger
+                      data-progress-sources
+                      className="group -ms-1.5 inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-1.5 text-sm font-medium text-soft transition-colors duration-150 hover:text-ink"
+                    >
+                      查看已打开的 {read.length} 个网页
+                      <ChevronDown className="size-4 shrink-0 transition-transform duration-180 group-data-[state=open]:rotate-180" aria-hidden />
+                    </Collapsible.Trigger>
+                    <Collapsible.Content className="mt-1 border-t border-line/80 pt-1">
+                      <PageList pages={read} />
+                    </Collapsible.Content>
+                  </Collapsible.Root>
+                </div>
+              ) : null}
+            </ChainOfThoughtStep>
+            <ChainOfThoughtStep
+              icon={Scale}
+              status={step3Status}
+              label={snapshot.activity === "review" ? "逐字复核引文" : "逐点判断并生成结论"}
+              description={judgeDesc}
+              last
+            />
+          </ChainOfThought>
+        </div>
+
+        <div className="border-t border-line/70 bg-paper/65 px-4 py-2.5 text-sm text-soft sm:px-5">
+          {stopping ? "正在安全中止本次核查，稍候片刻…" : "离开页面也会在后台继续查，稍后可在右上角“查过的”里查看。"}
+        </div>
       </section>
-      <WorkSoFar points={points} />
+      <WorkSoFar points={points} liveStage={stopping ? "正在停止" : judging ? "逐点判断中" : "查找依据中"} />
     </>
   );
 }
 
-function WorkSoFar({ points, read }: { points: PointView[]; read?: ReturnType<typeof openedPages> }) {
+function WorkSoFar({ points, read, liveStage }: { points: PointView[]; read?: ReturnType<typeof openedPages>; liveStage?: string }) {
   return (
     <>
       {points.length ? (
         <section>
-          <h2 className="pb-3 text-base font-semibold">已整理出 {points.length} 个核查点</h2>
-          <ul className="flex flex-col gap-5">{points.map((point) => <Point key={point.id} point={point} alone={false} />)}</ul>
+          <div className="flex items-center justify-between gap-2 pb-3">
+            <h2 className="text-base font-semibold">已整理出 {points.length} 个核查点</h2>
+            {liveStage ? <span className="text-sm text-soft">同步查证中</span> : null}
+          </div>
+          <ul className="flex flex-col gap-3.5">
+            {points.map((point) =>
+              liveStage && !point.label && !point.quotes.length && !point.calculation ? (
+                <li
+                  key={point.id}
+                  id={`point-${point.id}`}
+                  data-point
+                  className="corner-smooth animate-arrive rounded-[14px] border border-line/90 bg-card/85 px-4 py-3.5 shadow-[0_1px_2px_rgb(35_35_33/0.03)]"
+                >
+                  <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
+                    <span className="report-index">{point.n}</span>
+                    <span className="min-w-0 flex-[1_1_9rem] text-base font-semibold text-ink">{point.claim}</span>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-brand/15 bg-brand/6 px-2.5 py-0.5 text-[0.8125rem] leading-5 font-medium text-brand">
+                      <span aria-hidden="true" className="size-1.5 rounded-full bg-brand motion-safe:animate-pulse" />
+                      {liveStage}
+                    </span>
+                  </div>
+                  <div className="mt-3 flex flex-col gap-2 pl-9" aria-hidden="true">
+                    <div className="flex h-4 items-center">
+                      <div className="skeleton-bar w-4/5" />
+                    </div>
+                    <div className="flex h-4 items-center">
+                      <div className="skeleton-bar w-3/5" />
+                    </div>
+                  </div>
+                </li>
+              ) : (
+                <Point key={point.id} point={point} alone={false} />
+              ),
+            )}
+          </ul>
         </section>
       ) : null}
       {read?.length ? <Opened title={`看看打开了哪 ${read.length} 个网页`} pages={read} /> : null}

@@ -54,6 +54,18 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes text-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: -100% 50%; }
+}
+@keyframes skeleton-sweep {
+  0% { background-position: 180% 0; }
+  100% { background-position: -180% 0; }
+}
+@keyframes pulse-beacon {
+  0% { transform: scale(1); opacity: 0.45; }
+  75%, 100% { transform: scale(1.55); opacity: 0; }
+}
 
 @layer base {
   html {
@@ -216,6 +228,69 @@
     animation: drawer-in var(--dur-drawer) var(--ease-drawer) both;
   }
 
+  /* 核查进行中卡片：沿用首页输入卡片的纸面轻浮材质，让等待过程具备清晰的阶段感。 */
+  .surface-progress {
+    border: 1px solid rgb(35 35 33 / 0.11);
+    background: linear-gradient(180deg, #ffffff 0%, #fcfbf8 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.96),
+      0 1px 2px rgb(57 39 21 / 0.05),
+      0 10px 26px -14px rgb(57 39 21 / 0.12);
+  }
+
+  /* 进行中标题流光扫字（Prompt Kit TextShimmer 风格，暖墨渐变扫过）。 */
+  .text-shimmer {
+    color: transparent;
+    background-image: linear-gradient(
+      110deg,
+      var(--color-ink) 0%,
+      var(--color-ink) 36%,
+      #8b7a6b 50%,
+      var(--color-ink) 64%,
+      var(--color-ink) 100%
+    );
+    background-size: 240% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: text-shimmer 2.2s linear infinite;
+  }
+
+  /* 活动步骤轻脉冲光晕。 */
+  .pulse-beacon {
+    border: 1px solid rgb(163 41 42 / 0.45);
+    animation: pulse-beacon 1.9s var(--ease-out-ui) infinite;
+  }
+
+  /* 实时已读网站域名胶囊（AI Elements SearchResult / Prompt Kit Source 风格）。 */
+  .source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    max-width: 100%;
+    padding: 0.1875rem 0.5625rem;
+    border-radius: 999px;
+    border: 1px solid rgb(35 35 33 / 0.1);
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85);
+  }
+
+  /* 待判断核查点的暖纸骨架条：固定扫光节奏，避免死白空洞。 */
+  .skeleton-bar {
+    height: 0.625rem;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      #ece7de 0%,
+      #f6f3ec 45%,
+      #ece7de 90%
+    );
+    background-size: 240% 100%;
+    animation: skeleton-sweep 1.8s var(--ease-in-out-ui) infinite;
+  }
+
   /* 证据方向微标：非纯色依赖，低饱和底色加圆点，放在长标题旁一眼可辨。 */
   .role-badge {
     display: inline-flex;
@@ -319,5 +394,17 @@
   .group:hover .arrow-nudge {
     transition-duration: 0.01ms !important;
     transform: none !important;
+  }
+  .text-shimmer {
+    color: var(--color-ink);
+    background-image: none;
+    animation: none;
+  }
+  .pulse-beacon {
+    display: none;
+  }
+  .skeleton-bar {
+    background: #ece7de;
+    animation: none;
   }
 }
