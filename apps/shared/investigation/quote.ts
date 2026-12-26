@@ -26,11 +26,12 @@ function folded(text: string): { chars: string; at: number[] } {
 }
 
 /** 一句话在来源里的原文，一个字都不改，所以能按位置对回去；不在来源里返回空串。 */
-function locate(sentence: string, source: string): string {
+function locate(sentence: string, source: string, index: () => ReturnType<typeof folded>): string {
   // 句末标点不比：模型常把原文里的「，」抄成「。」。
   const needle = folded(sentence.replace(/[。｡！？!?，,；;：:]+$/, "")).chars;
-  const hay = folded(source);
-  const start = needle ? hay.chars.indexOf(needle) : -1;
+  if (!needle) return "";
+  const hay = index();
+  const start = hay.chars.indexOf(needle);
   if (start < 0) return "";
   return source.slice(hay.at[start], hay.at[start + needle.length - 1]! + 1);
 }
@@ -46,21 +47,29 @@ function overlap(sentence: string, partText: string): number {
  * 按句号和省略号切开，逐句核对是不是原文，再挑和这一点共有汉字最多的那一句。
  */
 export function verbatimQuote(quote: unknown, sourceText: unknown, partText = ""): string {
-  const text = typeof quote === "string" ? quote.replace(/\s+/g, " ").trim() : "";
-  const source = typeof sourceText === "string" ? sourceText : "";
-  // 记下被拒的句子和比对的来源开头，下次运行就能看出是模型改写了还是比对太严。
-  const reject = (reason: string) => {
-    if (text) console.warn(`[quote] rejected (${reason}) quote=${JSON.stringify(text.slice(0, 120))} source=${JSON.stringify(source.replace(/\s+/g, " ").slice(0, 160))}`);
-    return "";
+  return quoteMatcher(typeof sourceText === "string" ? sourceText : "")(quote, partText);
+}
+
+/** 每页一个匹配器，遇到第一句可核对的引文才建立原文索引。 */
+export function quoteMatcher(source: string) {
+  let cached: ReturnType<typeof folded> | undefined;
+  const index = () => cached ??= folded(source);
+  return (quote: unknown, partText = ""): string => {
+    const text = typeof quote === "string" ? quote.replace(/\s+/g, " ").trim() : "";
+    // 记下被拒的句子和比对的来源开头，下次运行就能看出是模型改写了还是比对太严。
+    const reject = (reason: string) => {
+      if (text) console.warn(`[quote] rejected (${reason}) quote=${JSON.stringify(text.slice(0, 120))} source=${JSON.stringify(source.slice(0, 160).replace(/\s+/g, " "))}`);
+      return "";
+    };
+    if (!text) return "";
+    const sentences = text
+      .split(/(?<=[。｡！？!?])|…+|\.{3,}/)
+      .map((x) => x.trim())
+      .filter((x) => x.length >= 6);
+    const found = sentences
+      .map((sentence) => locate(sentence, source, index))
+      .filter((original) => original.length >= 6 && original.length <= QUOTE_MAX);
+    if (found.length === 0) return reject(sentences.length === 0 ? "too short" : "not in source text");
+    return found.reduce((best, cur) => (overlap(cur, partText) > overlap(best, partText) ? cur : best));
   };
-  if (!text) return "";
-  const sentences = text
-    .split(/(?<=[。｡！？!?])|…+|\.{3,}/)
-    .map((x) => x.trim())
-    .filter((x) => x.length >= 6);
-  const found = sentences
-    .map((sentence) => locate(sentence, source))
-    .filter((original) => original.length >= 6 && original.length <= QUOTE_MAX);
-  if (found.length === 0) return reject(sentences.length === 0 ? "too short" : "not in source text");
-  return found.reduce((best, cur) => (overlap(cur, partText) > overlap(best, partText) ? cur : best));
 }

@@ -1,6 +1,6 @@
 /** 第四步：程序核对模型的草稿。引文要在网页里逐字找得到，标签要有对应方向的引文撑着，否则退回查不清。 */
 import { labelText, type LabelKey } from "../../../../shared/domain/labels.js";
-import { verbatimQuote } from "../../../../shared/investigation/quote.js";
+import { quoteMatcher } from "../../../../shared/investigation/quote.js";
 import type { Evidence, Page, Point, PointVerdict, Verdict } from "./types.js";
 import type { Draft } from "./weigh.js";
 
@@ -42,23 +42,24 @@ function wholeFrom(points: PointVerdict[]): LabelKey {
 const TRUEISH: ReadonlySet<LabelKey> = new Set(["true", "mostly-true"]);
 const UNSETTLED_ANSWER = "找到的公开资料没有直接回答这件事，现在还不能说真假。";
 
+type Source = { page: Page; match: ReturnType<typeof quoteMatcher> };
 type DraftPoint = Draft["points"][number];
 
 /** 模型抄来的句子，只留下在网页里逐字找得到的。差一个“未”字意思就反了，所以不拿相近的句子顶替。source 形如 S1，是 pages 的第几页。 */
-function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Page[], lost: string[]): Evidence[] {
+function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
-    const page = pages[Number(/\d+/.exec(item.source)?.[0] ?? 0) - 1];
-    const quote = page && verbatimQuote(item.quote, page.text, point.claim);
+    const source = pages[Number(/\d+/.exec(item.source)?.[0] ?? 0) - 1];
+    const quote = source?.match(item.quote, point.claim);
     if (!quote && item.quote?.trim()) lost.push(item.quote.trim());
-    if (!quote || evidence.some((e) => e.quote === quote)) continue;
-    evidence.push({ page, quote, stance: item.stance === "supports" || item.stance === "refutes" ? item.stance : "background" });
+    if (!source || !quote || evidence.some((e) => e.quote === quote)) continue;
+    evidence.push({ page: source.page, quote, stance: item.stance === "supports" || item.stance === "refutes" ? item.stance : "background" });
   }
   return evidence;
 }
 
 /** 一点的判断：模型的标签有原句撑着才算数，否则退回查不清。 */
-function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Page[], lost: string[]): PointVerdict {
+function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): PointVerdict {
   if (point.kind === "opinion" || point.kind === "private") return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
   const evidence = realQuotes(point, drafted, pages, lost);
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
@@ -83,11 +84,12 @@ function wholeLabel(verdicts: PointVerdict[], draftedLabel: (v: PointVerdict) =>
 
 export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdict {
   const drafted = new Map(draft.points.map((p) => [p.id, p] as const).reverse());
+  const sources = pages.map((page) => ({ page, match: quoteMatcher(page.text) }));
   const lostQuotes = new Set<string>();
   const verdicts = points.map((point) => {
     const lost: string[] = [];
     const proposal = drafted.get(point.id);
-    const verdict = judgePoint(point, proposal, pages, lost);
+    const verdict = judgePoint(point, proposal, sources, lost);
     if (point.main && verdict.label === "unresolved" && proposal && proposal.label !== "unresolved") {
       for (const quote of lost) lostQuotes.add(quote);
     }
