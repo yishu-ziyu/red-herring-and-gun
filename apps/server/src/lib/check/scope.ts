@@ -20,7 +20,7 @@ const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0
 
 export function scopedPoint(point: Point) {
   const text = point.quote + " " + point.claim;
-  return !!point.timeSensitive || policy.test(text) || occasions.test(text);
+  return !!point.timeSensitive || policy.test(text) || occasions.test(text) || allRegions(text);
 }
 
 const askingNow = /现行|当前|现在|如今|目前|至今|今天|仍然|仍[在能可]|还[能可在]|还有效|是否继续|继续[执适]|是否有效|有效吗|适用吗|currently|still|today|now in effect/i;
@@ -64,13 +64,31 @@ export function sameDayNotice(point: Point, { page, quote }: Evidence, today: st
   return { year, when };
 }
 
+/** 错期引文先退回背景，不让它挤掉同一点其他真正适用的证明。 */
+export function periodOf(point: Point, item: Evidence, today: string) {
+  const asked = point.quote + " " + point.claim;
+  const currentYear = Number(today.slice(0, 4));
+  const year = scopedPoint(point) && requestedYear(asked, currentYear, !!point.timeSensitive);
+  if (!year) return { historic: false, gap: "" };
+  const dated = namesYear(item.quote, year, item.page.date) || sameDayNotice(point, item, today)?.year === year;
+  return {
+    historic: dated && year < currentYear && !askingNow.test(asked),
+    gap: dated ? "" : `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`,
+  };
+}
+
 // 区域只从明确的限制语提取，不把转载网站的所在地当作条文的适用地。
 function localRule(quote: string) {
   return /(?:^|[，。：“、；\s])(?:目前|现行|按照|根据|限于|仅限|在|自)?([\p{Script=Han}]{2,5}(?:市|省|自治区|特别行政区|县))(?=职工|居民|参保|办理|规定|实行|执行|实施|施行|适用|范围|医保|社保|政策|补贴|行政区域)/u.exec(quote)?.[1];
 }
 
+/** “年限全部清零”中的“全部”不表示用户问所有地区。 */
+export function allRegions(text: string) {
+  return /(?:全国|国内|全中国).{0,48}(?:所有|一律|全部|全都|都|一概|均|无一|统一|没有一个|没有任何)|(?:^|[，。：“；\s])(?:中国的?)?(?:每个|每一[个座]|所有|全部|任何)(?:城市|地区|省份|省市)|\b(?:all|every|no) (?:city|cities|states?|regions?)\b/i.test(text);
+}
+
 /** 每条引文单独过关，近期材料不能替同一分点的旧材料证明时效。 */
-export function scopeGap(point: Point, item: Evidence, scope: SourceScope | undefined, today: string, original: string) {
+export function scopeGap(point: Point, item: Evidence, scope: SourceScope | undefined, today: string, original: string, fact: string, counter?: string) {
   if (!scopedPoint(point)) return "";
   const { page, quote } = item;
   const asked = point.quote + " " + point.claim;
@@ -79,19 +97,21 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
   const region = localRule(quote) || localRule((lead ?? "") + quote) || scope?.region.trim();
   if (region && !/^(?:全国|全国性|中国|无|none|national)$/i.test(region)) {
     const name = region.replace(/(?:自治区|特别行政区|[省市县])$/u, "");
-    if (name.length < 2 || !asked.includes(name) || !(original.includes(name) || point.quote.includes(name))) {
+    const universal = allRegions(point.quote) || (allRegions(point.claim) && allRegions(original));
+    // 地方条文不能证明全国都如此，但明确标出地区的原句可以反驳“全国无一例外”。
+    const exception = item.stance === "refutes" && counter && counter.length >= 2 && quote.includes(counter)
+      && quote.includes(name) && fact.includes(name);
+    const matches = asked.includes(name) && (original.includes(name) || point.quote.includes(name));
+    if (name.length < 2 || !(universal ? exception : matches)) {
       return "还缺适用于所问地区的依据，不能把一地的规则直接套用。";
     }
   }
-  const year = requestedYear(asked, Number(today.slice(0, 4)), !!point.timeSensitive);
-  // 年份必须落在引用原句上。标题中的年份不能替另一年的引文补条件。
-  const dated = year && (namesYear(quote, year, page.date) || sameDayNotice(point, item, today)?.year === year);
-  if (year && !dated) return `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`;
+  const period = periodOf(point, item, today);
+  if (period.gap) return period.gap;
   if (!scope) return "还缺能确认适用时间和地区的依据。";
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
-  const historic = dated && year < Number(today.slice(0, 4)) && !askingNow.test(asked);
-  if (historic) return "";
+  if (period.historic) return "";
   if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年.{0,24}(?:施行|实施|生效|执行)/.test(quote))) {
     return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
   }
