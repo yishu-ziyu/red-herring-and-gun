@@ -46,6 +46,16 @@ function requestedYear(text: string, year: number, sensitive: boolean) {
   if (years.length && !askingNow.test(text) && !/(?:自|从)\s*(?:19|20)\d{2}年.{0,15}(?:起|开始|实施|施行)/.test(text)) return years[0];
 }
 
+/** 比较多个时期时，双方都是核查对象。只提到旧通知的年份不算比较。 */
+function comparedYears(text: string, year: number) {
+  if (!/(?:年|\d{4})\s*(?:和|与|、|及|跟|比|对比|相比|vs\.?|and)\s*(?:去年|今年|明年|(?:19|20)\d{2})|比较|相比|对比|差别|有何不同|有什么不同|区别|分别|哪年.{0,8}(?:多|少|长|短)|\bcompare\b/i.test(text)) return [];
+  const years = new Set((text.match(/(?:19|20)\d{2}(?=年|[./-]\d|[和与、及跟比]|\s|$)/g) ?? []).map(Number));
+  if (/去年|last year/i.test(text)) years.add(year - 1);
+  if (/今年|this year/i.test(text)) years.add(year);
+  if (/明年|next year/i.test(text)) years.add(year + 1);
+  return years.size > 1 ? [...years] : [];
+}
+
 function namesYear(text: string, year: number, published: string) {
   if (new RegExp(`(?:^|[^0-9])${year}(?:年|[./-]|\\b)`).test(text)) return true;
   const base = Number(published.slice(0, 4));
@@ -72,22 +82,26 @@ export function sameDayNotice(point: Point, { page, quote }: Evidence, today: st
 export function periodOf(point: Point, item: Evidence, today: string) {
   const asked = point.quote + " " + point.claim;
   const currentYear = Number(today.slice(0, 4));
-  const year = scopedPoint(point) && requestedYear(asked, currentYear, !!point.timeSensitive);
-  if (!year) return { historic: false, gap: "" };
+  if (!scopedPoint(point)) return { historic: false, gap: "" };
+  const comparison = comparedYears(point.quote, currentYear);
+  const year = requestedYear(asked, currentYear, !!point.timeSensitive);
+  if (!year && !comparison.length) return { historic: false, gap: "" };
   // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
   const years = new Set(asked.match(/(?:19|20)\d{2}(?=年)/g));
   const choice = point.kind === "question" && years.size > 1 && /还是|抑或|哪(?:一)?年|或是|\bor\b/i.test(asked);
   const milestone = /首次|第一次|正式(?:实施|施行|生效|颁布|发布|启用)|开始(?:实施|施行|执行)|(?:年|月|日)起(?:实施|施行|执行)|出台|颁布|生效|成立|创立|建成|开通|首发|首飞|诞生/;
   const corrects = choice || (item.stance === "refutes" && milestone.test(asked));
   // 单次事件的日期可被纠正。两份不同年份的临时安排并不互相否定。
-  if (corrects && !occasions.test(asked) && !askingNow.test(asked)) {
+  if (corrects && !comparison.length && !occasions.test(asked) && !askingNow.test(asked)) {
     const cited = item.quote.match(/(?:19|20)\d{2}(?=年|[./-]\d)/);
     if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "" };
   }
-  const dated = namesYear(item.quote, year, item.page.date) || sameDayNotice(point, item, today)?.year === year;
+  const targets = comparison.length ? comparison : [year!];
+  const notice = sameDayNotice(point, item, today);
+  const matches = targets.filter(y => namesYear(item.quote, y, item.page.date) || notice?.year === y);
   return {
-    historic: dated && year < currentYear && !askingNow.test(asked),
-    gap: dated ? "" : `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`,
+    historic: matches.length > 0 && matches.every(y => y < currentYear) && !askingNow.test(asked),
+    gap: matches.length ? "" : `还缺直接写明 ${targets.join("、")} 年安排的公告，其他年份的材料只能作参考。`,
   };
 }
 
