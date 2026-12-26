@@ -2,14 +2,16 @@ import { resolve } from "node:path";
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
-import { createHandlers } from "./handlers.js";
-import { checksQuotaHandler } from "./lib/checkQuota.js";
-import { saveQuota } from "./lib/quotaLedger.js";
-import { sessionSecretFromEnv } from "./lib/signedCookie.js";
 
 dotenv.config();
 dotenv.config({ path: resolve(process.cwd(), ".env.local") });
 dotenv.config({ path: resolve(process.cwd(), "../.env.local") });
+
+// 账本在模块初始化时读取 DATA_DIR 并恢复当日用量。
+const { createHandlers } = await import("./handlers.js");
+const { checksQuotaHandler } = await import("./lib/checkQuota.js");
+const { saveQuota } = await import("./lib/quotaLedger.js");
+const { sessionSecretFromEnv } = await import("./lib/signedCookie.js");
 
 if (process.env.NODE_ENV === "production" && !sessionSecretFromEnv()) {
   console.error("SESSION_SECRET is required in production");
