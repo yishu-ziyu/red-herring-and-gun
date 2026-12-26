@@ -37,9 +37,11 @@ function locate(sentence: string, source: string, index: () => ReturnType<typeof
   for (let start = hay.chars.indexOf(needle); start >= 0; start = hay.chars.indexOf(needle, start + 1)) {
     const end = start + needle.length;
     // 不能从负数、小数、百分数或更长数字中截出另一个数。后面可能还有完整匹配。
-    if (/^\d/.test(needle) && /(?:[\d+−.-]|\d,)$/.test(hay.chars.slice(Math.max(0, start - 2), start))) continue;
-    if (/\d$/.test(needle) && /^(?:[\d%‰²³]|[.,]\d)/.test(hay.chars.slice(end, end + 2))) continue;
-    return source.slice(hay.at[start], hay.at[end - 1]! + 1);
+    const left = hay.at[start]!;
+    const right = hay.at[end - 1]! + 1;
+    if (/^\d/.test(needle) && /(?:[\d０-９+＋−.．－-]|[\d０-９][,，])$/u.test(source.slice(Math.max(0, left - 2), left))) continue;
+    if (/\d$/.test(needle) && /^(?:[\d０-９%％‰²³]|[.,．，][\d０-９])/u.test(source.slice(right, right + 2))) continue;
+    return source.slice(left, right);
   }
   return "";
 }
