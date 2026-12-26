@@ -15,7 +15,7 @@ mkdirSync(out, { recursive: true });
 
 // Must match apps/shared/domain/labels.ts.
 const LABELS = ["属实", "基本属实", "部分属实", "夸大了", "不属实", "还查不清", "无法核对", "说法不一", "是观点，不分对错"];
-const NEEDS_QUOTE = ["属实", "基本属实", "部分属实", "夸大了", "不属实", "说法不一"];
+const NEEDS_QUOTE = ["true", "mostly-true", "partly-true", "exaggerated", "false", "disputed"];
 
 const started = Date.now();
 const checks = [];
@@ -36,9 +36,10 @@ const page = await context.newPage();
 let posts = 0;
 const pageErrors = [];
 page.on("request", (req) => { if (req.method() === "POST" && new URL(req.url()).pathname === "/api/investigations") posts += 1; });
-page.on("pageerror", (error) => pageErrors.push(String(error).slice(0, 200)));
+const watchErrors = (target) => target.on("pageerror", (error) => pageErrors.push(String(error).slice(0, 200)));
+watchErrors(page);
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png`, fullPage: true, animations: "disabled" });
-const text = (selector, root = page) => root.locator(selector).first().innerText().then((t) => t.trim()).catch(() => "");
+const text = (selector, root = page) => root.locator(selector).first().innerText({ timeout: 5000 }).then((t) => t.trim());
 const start = async (message) => {
   await page.goto(baseUrl);
   await page.locator("textarea").fill(message);
@@ -63,8 +64,8 @@ async function run() {
   }
 
   const over = page.locator('main[data-phase="complete"], main[data-phase="interrupted"]');
-  await over.waitFor({ timeout: 5 * 60_000 }).catch(() => {});
-  const phase = await over.getAttribute("data-phase").catch(() => null);
+  await over.waitFor({ timeout: 5 * 60_000 });
+  const phase = await over.getAttribute("data-phase");
   await shot("result");
   const detail = phase === "interrupted" ? await text("[data-stopped]") : "";
   if (!record("the check finishes", phase === "complete", `phase=${phase} ${detail}`)) return;
@@ -73,35 +74,43 @@ async function run() {
   const answer = await text("[data-answer]");
   record("one of the 9 labels and one sentence of fact", (LABELS.includes(label) || label === "别照做") && answer.length > 0 && answer.length <= 80, `${label}｜${answer}`);
   const quotes = await page.locator("[data-quote]").evaluateAll((rows) => rows.map((row) => ({ role: row.dataset.role, text: row.textContent ?? "", href: row.closest("li")?.querySelector("a[href]")?.href ?? "" })));
-  record("a decisive label rests on a sentence from an opened page", !NEEDS_QUOTE.includes(label) || quotes.some((q) => q.role !== "background" && q.text.length > 6 && /^https?:/.test(q.href)), `${quotes.length} quotes`);
+  const key = await page.locator("[data-label]").getAttribute("data-label");
+  const cited = (role) => quotes.some((q) => q.role === role && q.text.length > 6 && /^https?:/.test(q.href));
+  const evidence = key === "false" || label === "别照做" ? cited("contradict")
+    : key === "true" || key === "mostly-true" ? cited("support")
+    : key === "disputed" ? cited("support") && cited("contradict")
+    : !NEEDS_QUOTE.includes(key) || cited("support") || cited("contradict");
+  record("a decisive label rests on a sentence from an opened page", !!key && evidence, `${quotes.length} quotes`);
 
   await page.locator("[data-copy-reply]").click();
+  await page.waitForFunction(() => document.querySelector("[data-copy-reply]")?.textContent.includes("已复制"), undefined, { timeout: 5000 });
   const reply = await page.evaluate(() => navigator.clipboard.readText());
-  record("the copied reply carries the answer", reply.includes(answer), reply.slice(0, 60));
+  record("the copied reply carries the answer", answer.length > 0 && reply.includes(answer), reply.slice(0, 60));
 
   await page.locator("[data-share]").click();
-  const url = await page.locator("[data-share-url]").getAttribute("href", { timeout: 15_000 }).catch(() => "");
+  const url = await page.locator("[data-share-url]").getAttribute("href", { timeout: 15_000 });
+  if (!url) throw new Error("Missing share link");
   const stranger = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const viewer = await stranger.newPage();
-  await viewer.goto(url || "about:blank").catch(() => {});
-  await viewer.locator("[data-answer]").waitFor({ timeout: 15_000 }).catch(() => {});
+  watchErrors(viewer);
+  await viewer.goto(url);
+  await viewer.locator("[data-answer]").waitFor({ timeout: 15_000 });
   record("a stranger with the link sees the same verdict", (await text("[data-label]", viewer)) === label && (await text("[data-answer]", viewer)) === answer, url ?? "");
   await stranger.close();
 
   await page.goto(baseUrl);
   await page.getByRole("button", { name: "查过的" }).click();
-  await page.getByRole("dialog").getByText(claim, { exact: false }).first().click({ timeout: 10_000 }).catch(() => {});
-  await page.locator("[data-answer]").waitFor({ timeout: 15_000 }).catch(() => {});
-  record("history opens the same result without a new check", (await text("[data-answer]")) === answer && posts === 1, `posts=${posts}`);
+  await page.getByRole("dialog").getByText(claim, { exact: false }).first().click({ timeout: 10_000 });
+  await page.locator("[data-answer]").waitFor({ timeout: 15_000 });
+  record("history opens the same result without a new check", (await text("[data-answer]")) === answer && new URL(page.url()).pathname === runPath && posts === 1, `posts=${posts}`);
 
   // Stopping: says there is no verdict and offers to check again.
   await start(`${claim}（第二次，查到一半停下）`);
-  await page.locator("[data-point]").first().waitFor({ timeout: 90_000 }).catch(() => {});
+  await page.locator("[data-point]").first().waitFor({ timeout: 90_000 });
   await page.getByRole("button", { name: "停止" }).click();
-  await page.locator("[data-stopped]").waitFor({ timeout: 15_000 }).catch(() => {});
+  await page.locator("[data-stopped]").waitFor({ timeout: 15_000 });
   await shot("stopped");
-  record("a stopped check gives no verdict and offers another go", (await page.locator("[data-label]").count()) === 0 && (await page.locator("[data-again]").isVisible().catch(() => false)));
-  record("no script errors on the page", pageErrors.length === 0, pageErrors.join(" | "));
+  record("a stopped check gives no verdict and offers another go", (await page.locator("[data-label]").count()) === 0 && (await page.locator("[data-again]").isVisible()) && (await text("[data-stopped] h1")).includes("停"));
 }
 
 try {
@@ -110,6 +119,7 @@ try {
   record("script ran without crashing", false, String(error?.message || error).slice(0, 300));
   await shot("crash").catch(() => {});
 } finally {
+  record("no script errors on the page", pageErrors.length === 0, pageErrors.join(" | "));
   const video = page.video();
   await context.close(); // flushes the video file
   await browser.close();
