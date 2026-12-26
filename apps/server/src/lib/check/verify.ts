@@ -45,12 +45,12 @@ const UNSETTLED_ANSWER = "找到的公开资料没有直接回答这件事，现
 type DraftPoint = Draft["points"][number];
 
 /** 模型抄来的句子，只留下在网页里逐字找得到的。差一个“未”字意思就反了，所以不拿相近的句子顶替。source 形如 S1，是 pages 的第几页。 */
-function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Page[]): Evidence[] {
+function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Page[], lost: string[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
     const page = pages[Number(/\d+/.exec(item.source)?.[0] ?? 0) - 1];
-    if (!page) continue;
-    const quote = verbatimQuote(item.quote, page.text, point.claim);
+    const quote = page && verbatimQuote(item.quote, page.text, point.claim);
+    if (!quote && item.quote?.trim()) lost.push(item.quote.trim());
     if (!quote || evidence.some((e) => e.quote === quote)) continue;
     evidence.push({ page, quote, stance: item.stance === "supports" || item.stance === "refutes" ? item.stance : "background" });
   }
@@ -58,9 +58,9 @@ function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Page[]
 }
 
 /** 一点的判断：模型的标签有原句撑着才算数，否则退回查不清。 */
-function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Page[]): PointVerdict {
+function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Page[], lost: string[]): PointVerdict {
   if (point.kind === "opinion" || point.kind === "private") return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
-  const evidence = realQuotes(point, drafted, pages);
+  const evidence = realQuotes(point, drafted, pages, lost);
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
   const missing = drafted?.missing ?? "";
   if (!drafted || !backed(drafted.label, evidence)) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
@@ -83,10 +83,18 @@ function wholeLabel(verdicts: PointVerdict[], draftedLabel: (v: PointVerdict) =>
 
 export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdict {
   const drafted = new Map(draft.points.map((p) => [p.id, p] as const).reverse());
-  const verdicts = points.map((point) => judgePoint(point, drafted.get(point.id), pages));
+  const lostQuotes = new Set<string>();
+  const verdicts = points.map((point) => {
+    const lost: string[] = [];
+    const proposal = drafted.get(point.id);
+    const verdict = judgePoint(point, proposal, pages, lost);
+    if (point.main && verdict.label === "unresolved" && proposal && proposal.label !== "unresolved") {
+      for (const quote of lost) lostQuotes.add(quote);
+    }
+    return verdict;
+  });
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
-  const failed = verdicts.filter((v) => v.point.main && v.label === "unresolved" && (draftedLabel(v) ?? "unresolved") !== "unresolved");
   // 总结和建议属于原标签，改判后只使用核对过的主要分点。
   const keepWords = label === draft.label;
   const main = verdicts.some((v) => v.point.main) ? verdicts.filter((v) => v.point.main) : verdicts;
@@ -99,8 +107,8 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
     twist: hasTwist ? draft.twist.trim() : "",
     advice: keepWords ? draft.advice.trim() : "",
     points: verdicts,
-    quotesFailed: failed.length > 0,
-    lostQuotes: failed.flatMap((v) => (drafted.get(v.point.id)?.evidence ?? []).map((e) => e.quote).filter((quote) => quote && !v.evidence.some((e) => e.quote === quote))),
+    quotesFailed: lostQuotes.size > 0,
+    lostQuotes: [...lostQuotes],
     nextQueries: draft.next_queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
   };
 }
