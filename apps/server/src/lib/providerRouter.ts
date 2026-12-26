@@ -153,6 +153,7 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
    * 调一次 provider 拿文本，本地 parse；若是坏 JSON，同 provider 再修一次（仅 1 次），
    * 一次坏格式不该让整步失败。
    */
+  const repairAttempted = new Set<ModelProvider>();
   const invokeAndParse = async (
     provider: ModelProvider,
     model: string,
@@ -174,7 +175,7 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
           message: parseError.message, textChars: raw.text?.length ?? 0,
         });
 
-        // One schema-constrained rewrite, within the same deadline; no guessed JSON completion.
+        repairAttempted.add(provider);
         logger.info("[orchestrate-provider] json_repair_retry", {
           step, provider: provider.id, model, tag: "fallback",
         });
@@ -237,15 +238,13 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
         });
         // 没连上服务器才算连接失败：服务器回了错误（额度、鉴权、内容）或超时都不重试。
         const connectFailure = error instanceof ProviderError && error.kind === "connect";
-        // A reply cut off mid-stream or JSON still broken after the repair pass is usually a one-off;
-        // with the fallback provider unavailable, one more try is what keeps the run from failing.
-        const brokenReply =
-          (error instanceof ProviderError && error.kind === "empty") ||
-          (error instanceof ModelOutputError && error.kind === "unparsable");
-        if (connectFailure && attempt < CONNECT_ATTEMPTS && !stageBudgetExpired()) continue;
-        if (brokenReply && attempt < 2 && !stageBudgetExpired()) continue;
+        // 已发起修复说明服务端返回过正文，修复失败直接换提供方。
+        if (!repairAttempted.has(provider) && !stageBudgetExpired()) {
+          if (connectFailure && attempt < CONNECT_ATTEMPTS) continue;
+          if (error instanceof ProviderError && error.kind === "empty" && attempt < 2) continue;
+        }
         if (!stageBudgetExpired()) noteProviderFailure(provider, model, error);
-        return { ok: false, msg: message, connectFailure };
+        return { ok: false, msg: message, connectFailure: connectFailure && !repairAttempted.has(provider) };
       }
     }
   };
