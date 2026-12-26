@@ -82,7 +82,7 @@ const ClaimSchema = Type.Object(
     judgment: Type.Union([JudgmentSchema, Type.Null()]),
     label: Type.Optional(LabelSchema),
     reason: Type.Optional(Type.String()),
-    /** 这一点不属实，而且照做会直接伤身体或丢钱。 */
+    /** 照着原话操作可能直接伤身体或丢钱。预警与真假标签分别记录。 */
     harm: Type.Optional(oneOf("body", "money")),
     calculation: Type.Optional(Type.Object({ equation: Type.String(), basis: Type.String() }, closed)),
     evidence: Type.Array(EvidenceSchema),

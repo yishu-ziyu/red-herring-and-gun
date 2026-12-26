@@ -43,8 +43,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
   };
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
   const finish = (verdict: Verdict): CheckResult => {
-    const aged = agedBasis(verdict.points, today());
-    const basis = aged === undefined ? "" : `依据的网页${aged ? `是 ${aged.slice(0, 4)} 年的` : "没写日期"}，没查到之后有改动。`;
+    const basis = agedBasis(verdict.points, today()) ?? "";
     return { outcome: "completed", snapshot: publish({ phase: "complete", verdict, notice: `${state.notice ?? ""}${basis}` }) };
   };
   const keep = (page: Page) => {
@@ -101,7 +100,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     budget.signal?.throwIfAborted();
     note("weigh", draft);
     publish({ activity: "review" });
-    const result = await verifyDraft(toSearch, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
+    const result = await verifyDraft(toSearch, pages, draft, { ...budget, original: message, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
     if (!local.size) return result;
     const byId = new Map(result.points.map(row => [row.point.id, row]));
     const combined = points.map(p => local.get(p.id) ?? byId.get(p.id)!);

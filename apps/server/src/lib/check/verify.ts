@@ -72,18 +72,27 @@ function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source
   return evidence;
 }
 
+/** 只在原话确实提议了动作时保留预警。风险不作为真假或证据有效性的依据。 */
+function actionRisk(point: Point, draft?: DraftPoint) {
+  if (point.kind !== "fact") return;
+  if (point.caution) return point.caution;
+  const act = draft?.act?.trim();
+  if (!draft || draft.harm === "none" || !act || act === "无") return;
+  if (draft.label === "false" || (act.length >= 2 && point.quote.includes(act))) return draft.harm;
+}
+
 /** 一点的判断：模型的标签有原句撑着才算数，否则退回查不清。 */
 function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): PointVerdict {
   if (point.kind === "opinion" || point.kind === "private") return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
   const evidence = realQuotes(point, drafted, pages, lost);
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
   const missing = drafted?.missing ?? "";
-  if (!drafted || !evidence.length) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
+  const harm = actionRisk(point, drafted);
+  if (!drafted || !evidence.length) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing, harm };
   if (point.kind === "question" && drafted.label !== "unresolved" && drafted.label !== "disputed") {
     return { point, label: "answered", evidence, reason: drafted.reason, missing };
   }
-  const harm = drafted.label === "false" && drafted.harm !== "none" ? { harm: drafted.harm } : {};
-  return { point, label: drafted.label, evidence, reason: drafted.reason, missing, ...harm };
+  return { point, label: drafted.label, evidence, reason: drafted.reason, missing, harm };
 }
 
 /** 只有可复核的分点可以进入摘要。补查不能用一份整段草稿覆盖已核实的其他点。 */
@@ -106,7 +115,6 @@ export function fromPoints(points: PointVerdict[]): Verdict {
 function uncertain(row: PointVerdict) {
   row.label = "unresolved";
   row.reason = row.evidence.length ? "这段原文只能提供背景，还不能证明这一点。" : "没找到能直接核实这一点的原句。";
-  delete row.harm;
   row.evidence = row.evidence.map(e => ({ ...e, stance: "background" }));
 }
 
@@ -133,6 +141,12 @@ export function combineRounds(first: Verdict, next: Verdict): Verdict {
     }
     return b;
   });
+  // 同一分点补查后可能只剩背景，也可能核实原话是安全的。只在仍有疑问或已判错时合并风险。
+  for (const row of selected) {
+    if (TRUEISH.has(row.label) || row.point.kind !== "fact") continue;
+    const same = (v: Verdict) => v.points.find(p => p.point.id === row.point.id && p.point.quote === row.point.quote);
+    row.harm ??= same(first)?.harm ?? same(next)?.harm;
+  }
   if (selected.every((v, i) => v === next.points[i])) return next;
   if (selected.every((v, i) => v === first.points[i])) return first;
   return { ...fromPoints(selected), nextQueries: next.nextQueries.length ? next.nextQueries : first.nextQueries };
@@ -154,6 +168,8 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const review = await reviewEvidence(verdicts, draft, ctx);
   for (const row of verdicts) {
     if (row.label === "unresolved" || !backed(row.label, row.evidence)) uncertain(row);
+    if (TRUEISH.has(row.label)) delete row.harm;
+    if (row.harm && row.label === "unresolved") row.reason = "还不能确认这项做法安全，先别照做。";
     if (row.label === "unresolved" && !row.missing) row.missing = "能直接回答这个问题的公开资料";
   }
   const summary = fromPoints(verdicts);
@@ -161,6 +177,7 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const direct = verdicts.flatMap(v => v.evidence.filter(e => e.stance !== "background"));
   // 整段标签由程序汇总。只要主要分点仍成立，就可保留独立复核通过的建议；有改判时只展示分点依据。
   const consistent = direct.length > 0 && verdicts.every(v => {
+    if (v.harm && v.label !== "false") return false;
     if (!v.point.main) return true;
     if (["unresolved", "disputed", "uncheckable", "opinion"].includes(v.label)) return false;
     const proposed = drafted.get(v.point.id)?.label;

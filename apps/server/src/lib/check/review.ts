@@ -3,10 +3,12 @@ import { callJson } from "../providerRouter.js";
 import type { PointVerdict, Evidence } from "./types.js";
 import type { Draft } from "./weigh.js";
 import { bigrams } from "./passage.js";
+import { currentSource, scopedPoint, scopeGap, type SourceScope } from "./scope.js";
 
 export type ReviewContext = ExecutionBudget & {
   env: Record<string, string>;
   today: string;
+  original: string;
   timeSensitive: boolean;
   allowShortening: boolean;
   record: (step: string, output: unknown) => void;
@@ -16,24 +18,32 @@ const schema = {
   type: "object",
   properties: {
     applicable: { type: "array", items: { type: "integer", minimum: 0 } },
+    scopes: {
+      type: "array", items: {
+        type: "object", properties: {
+          id: { type: "integer", minimum: 0 }, region: { type: "string" }, lasting: { type: "boolean" },
+        }, required: ["id", "region", "lasting"],
+      },
+    },
     checks: {
       type: "array", items: {
         type: "object", properties: {
           point: { type: "string" },
           proof: { type: "array", items: { type: "array", items: { type: "integer", minimum: 0 } } },
           complete: { type: "boolean" }, current: { type: "boolean" },
-          counter: { type: "string" }, core: { type: "string" }, gap: { type: "string" }, event: { type: "string" }, lasting: { type: "boolean" },
-        }, required: ["point", "proof", "complete", "current", "lasting", "gap"],
+          counter: { type: "string" }, core: { type: "string" }, gap: { type: "string" }, event: { type: "string" },
+        }, required: ["point", "proof", "complete", "current", "gap"],
       },
     },
     advice: { type: "boolean" }, twist: { type: "boolean" },
     queries: { type: "array", items: { type: "string" } },
   },
-  required: ["applicable", "checks", "advice", "twist", "queries"],
+  required: ["applicable", "scopes", "checks", "advice", "twist", "queries"],
 };
 
 type Review = {
-  checks: { point: string; counter?: string; core?: string; event?: string; lasting?: boolean; proof: number[][]; complete: boolean; current: boolean; gap: string }[];
+  scopes: SourceScope[];
+  checks: { point: string; counter?: string; core?: string; event?: string; proof: number[][]; complete: boolean; current: boolean; gap: string }[];
   advice: boolean; twist: boolean; queries: string[];
   applicable: number[];
 };
@@ -45,8 +55,9 @@ complete 仅当选中的原句合起来能证实本点 facts 的每个事实，�
 如果 complete 为假，但有一个原分句已独立、完整回答本点（反驳原主张时，已单独证明原主张有错），缺证的只是另外补充的分句，core 逐字复制该分句。删去任何条件、范围、转折、风险说明会导致误解时，core 留空。该句在 proof 中仍须有直接依据。
 当 requireCounter 为真，必须从直接引文逐字复制反例或明确否定原命题的短语到 counter。只说明“通常、主要”不能证明某个具体例外确实存在；找不到例外时留空并说明缺口。
 当 requireEvent 为真，event 要从同时写有答案年份的同一条引文逐字抄出所问事件的动作短语，不带年份。日期对应不同事件或只有准备阶段时留空并拒绝。
-current 按各 point 的 timeSensitive 判断原句是否适用于所问时期。非时效点填 true，不受其他点的时效要求影响。法律、法规和机构正式公布的规定，生效后一直有效到被改掉为止：引文写的是已经生效的规定，材料里没有更新或相反的说法，填 true，不因为报道旧就填 false。价格、班次、活动、名额、服务范围，以及试点和预告，过往报道不能单独证明今天仍然有效，填 false。适用地域对不上、材料互相冲突时也填 false。
-lasting 看引文所写的事隔一年以上会不会自己变。已经生效的法律、法规、制度和正式公布的长期政策，机构已经作出的认定和分类，以及已经发生的事，被改掉之前一直算数，填 true。价格、费率、排班、营业时间、活动、名额、数量统计、现任人选，以及试点、预告、征求意见和写明期限的临时安排，填 false。拿不准填 false。
+current 为每点单独核对所问时间和地区。非时效点填 true。不得把地方例子当全国规则，未指明城市时也不得默认用户在报道中的城市。核对分句的所有条件，不能用只说明缴费年限的引文证明停保时间。不同年份的节日、批次、票价、临时通知、预告不能说明本次安排。检查不通过的分句 proof 必须为空，并说明缺口。
+scopes 对每个标有 checkScope 的点，逐条列出它使用的每条引文的全局 id、region、lasting。同页不同句也须分别核对。region 只填原文限定的具体地方名称（包括标题或上下文里的“本市”所指），当地媒体转载全国政策不算地方限定，全国性或不限地区的原句留空。只限地方且地点不明填“当地”。lasting 只在原句确证已经生效、没有注明到期的长期规定，或稳定事实、历史事实时为 true。收费、班次、年度活动、试点、名额、预告、草案、未确认是否实施的报道都填 false。没有需要检查的引文时 scopes 填 []。
+复核缩短后的理由时，不能删掉适用地区、时间、否定、对象或风险条件。若有任何操作指导没有原句支持，或遗漏会影响安全的前提，advice 与 twist 均填 false。
 最后分别审查 advice 和 twist。每一项中所有确定陈述都能由已通过的原句推出才填 true。只要夹带引文未给出的日期、动作、数字、办理渠道、限定或额外推论，该项就填 false。缺证时 queries 给一到三条换个找法的公开主题检索词，排除个人信息和链接。`;
 
 // 同主题但日期、金额等不同的句子很容易误过语义复核。让展示文本中的具体数字还能在原句中对上。
@@ -101,20 +112,12 @@ export function quantitiesMatch(text: string, evidence: Evidence[]) {
   return numbers(text).every(n => values.has(n));
 }
 
-const YEAR = 365 * 86_400_000;
-export function currentSource(page: Evidence["page"], today: string) {
-  const age = Date.parse(today) - Date.parse(page.date);
-  return Number.isFinite(age) && age >= -86_400_000 && age <= YEAR && !page.site.endsWith(".wikipedia.org");
-}
-
-/** 靠旧规定得出的判断，页面上要写明依据是什么时候的。返回其中最新的日期，网页都没写日期时返回空串，没有用到旧规定时不返回。 */
+/** 只标注实际参与判断的较早来源。未查到更新不等于已确认现在仍有效。 */
 export function agedBasis(rows: PointVerdict[], today: string): string | undefined {
-  const dates = rows.flatMap((row) => {
-    const direct = row.evidence.filter((e) => e.stance !== "background");
-    if (!row.point.timeSensitive || !direct.length || direct.some((e) => currentSource(e.page, today))) return [];
-    return [direct.map((e) => e.page.date).sort().at(-1) ?? ""];
-  });
-  return dates.sort()[0];
+  const years = new Set(rows.filter(r => scopedPoint(r.point)).flatMap(row => row.evidence
+    .filter(e => e.stance !== "background" && !currentSource(e.page, today))
+    .map(e => e.page.date ? e.page.date.slice(0, 4) + " 年" : "未标日期")));
+  if (years.size) return `部分依据的网页发布较早或未标日期（${[...years].sort().join("、")}），请留意适用地区和时间。`;
 }
 
 export function factsOf(reason: string) {
@@ -129,12 +132,15 @@ function trimReason(reason: string, proven: Evidence[][], core?: string): { reas
     .map((text) => ({ text, facts: factsOf(text).map(() => at++) }));
   const kept = clauses.filter(({ facts }) => facts.every((i) => proven[i]?.length));
   // “每日限量内，可放心食用”去掉前半句就成了另一个意思。
-  if (clauses.some((c) => !kept.includes(c) && /^(?:若|当|在|对)|(?:内|下|时|后|前|中|期间|的话|情况|人群)$/.test(c.text))) return;
+  // 只截去尾部补充，不能把前提或中间的转折删掉再拼接。
+  if (!kept.length || kept.some((c, i) => c !== clauses[i])) return;
+  if (clauses.some(c => !kept.includes(c) &&
+    /^(?:若|当|在|对|从|自|须|需|但|仅|除|必须|前提)|(?:内|下|时|后|前|中|期间|的话|情况|人群)$|(?:19|20)\d{2}年|截至|截止|有效期|适用于/.test(c.text))) return;
   const refutes = kept.some(({ facts }) => facts.some((i) => proven[i]!.some((e) => e.stance === "refutes")));
   const main = core?.trim().replace(/[。；，]+$/, "");
   if (!refutes || (core !== undefined && (!main || !kept.some(({ text }) => text.includes(main))))) return;
   return {
-    reason: kept.map(({ text }) => text).join("，").replace(/^(?:但是|但(?!丁)|而且|因此|所以|并且)/, "") + "。",
+    reason: kept.map(({ text }) => text).join("，") + "。",
     facts: kept.flatMap(({ facts }) => facts),
   };
 }
@@ -157,7 +163,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
   if (!entries.length) return;
 
   const points = rows.map(row => ({
-    point: row.point.id, timeSensitive: row.point.timeSensitive ?? ctx.timeSensitive, requireCounter: needsCounterexample(row), requireEvent: !!eventYear(row),
+    point: row.point.id, checkScope: scopedPoint(row.point), timeSensitive: row.point.timeSensitive ?? ctx.timeSensitive, requireCounter: needsCounterexample(row), requireEvent: !!eventYear(row),
     kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
     citations: entries.flatMap(({ row: owner, e }, id) => {
       if (owner !== row) return [];
@@ -186,18 +192,24 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     const allowed = new Set<Evidence>();
     const facts = factsOf(row.reason);
     const sensitive = row.point.timeSensitive ?? ctx.timeSensitive;
-    const allowShortening = ctx.allowShortening && !sensitive;
+    const allowShortening = ctx.allowShortening && !sensitive && !scopedPoint(row.point);
     let unverifiedValue = false;
+    let scopeIssue = "";
     // 只能摘用已单独核过的完整分句，不能让模型生成一条未经审核的新摘要。
     const core = facts.indexOf(check?.core?.trim().replace(/[。；，]+$/, "") || "");
     const shortened = allowShortening && !check?.complete && !row.harm && facts.length > 1 && core >= 0 &&
-      facts[core].length >= 4 && !/除非|如果|只有|仅限|不过|前提|除外|风险|条件|例外|视情况|except|unless|however/i.test(row.reason);
+      facts[core].length >= 4 && !/^(?:此后|此前|届时|仍|其|该|由此|进而|因此|而|不过|所以|从而|随后|当时|同时|并|这|它)/.test(facts[core]) && !/除非|如果|只有|仅限|不过|前提|除外|风险|条件|例外|视情况|except|unless|however/i.test(row.reason);
     // 仅一个分句时，复核者偶尔会把两条依据各放一个数组。此时归属唯一，多分句仍须逐项对齐。
     const proof = check && facts.length === 1 && check.proof.every(ids => ids.length)
       ? [check.proof.flat()] : check?.proof ?? [];
     const proves = (i: number): Evidence[] => {
       const cited = (proof[i] ?? []).map(id => entries[id]);
       if (!cited.length || cited.some(x => x?.row !== row)) return [];
+      for (const id of new Set(proof[i])) {
+        const scopes = review.scopes.filter(s => s.id === id);
+        const problem = scopeGap(row.point, entries[id].e, scopes.length === 1 ? scopes[0] : undefined, ctx.today, ctx.original);
+        if (problem) { scopeIssue = problem; return []; }
+      }
       const evidence = cited.map(x => x.e);
       if (!quantitiesMatch(facts[i], evidence)) { unverifiedValue = true; return []; }
       // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
@@ -211,7 +223,8 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     const aligned = !!check && proof.length === facts.length;
     const proven = facts.map((_, i) => aligned ? proves(i) : []);
     // 已有原句推翻的说法，不能因为理由里多写了半句没出处的话就退回查不清：只去掉那半句。
-    const trimmed = !shortened && row.label === "false" && aligned && proven.some(e => !e.length)
+    const trimmed = !scopeIssue && !shortened && !row.harm && ctx.allowShortening &&
+      row.label === "false" && aligned && proven.some(e => !e.length)
       ? trimReason(row.reason, proven, check.complete ? undefined : check.core ?? "") : undefined;
     const shown = trimmed ? trimmed.facts : shortened ? [core] : facts.map((_, i) => i);
     const covered = aligned && shown.every(i => proven[i].length);
@@ -221,9 +234,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     }
     for (const i of covered ? shown : facts.keys()) for (const e of proven[i]) allowed.add(e);
     const direct = row.evidence.filter(e => allowed.has(e));
-    // 网页满一年后，只有长期有效的规定、认定和已经发生的事还能用来判断。提醒人别照做的判断宁可多给，不因为网页旧就收回。
-    const inForce = direct.some(e => currentSource(e.page, ctx.today)) || !!row.harm || check?.lasting === true;
-    const stale = sensitive && !(check?.current && inForce);
+    const stale = !!scopeIssue || (scopedPoint(row.point) && !check?.current);
     const year = eventYear(row);
     const event = check?.event?.trim();
     const dated = !year || (event && /\p{L}{2,}/u.test(event)
@@ -233,8 +244,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       for (const e of direct) if (!e.quote.includes(year) || !e.quote.includes(event!)) allowed.delete(e);
     }
     const counter = check?.counter?.trim();
-    // 提醒别照做的判断已有原句逐条证明，不再要求另外举一个反例。
-    const refuted = !needsCounterexample(row) || !!row.harm || (counter && counter.length >= 2 &&
+    const refuted = !needsCounterexample(row) || (counter && counter.length >= 2 &&
       direct.some(e => e.stance === "refutes" && allowed.has(e) && e.quote.includes(counter)));
     const witness = counter && direct.find(e => e.stance === "refutes" && e.quote.includes(counter));
     // 对绝对说法，若已有完整中文反例就直接展示原文，不让摘要额外补写行为或细节。
@@ -249,14 +259,18 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       continue;
     }
     const complete = covered && (check.complete || shortened || trimmed) && allowed.size && !stale && dated && refuted && row.reason;
-    if (complete && trimmed) row.reason = trimmed.reason;
+    if (complete && trimmed) {
+      row.reason = trimmed.reason;
+      review.advice = review.twist = false;
+    }
     if (complete && shortened) {
       row.reason = facts[core] + "。";
       review.advice = review.twist = false;
     }
     if (complete) row.missing = "";
     if (!complete) {
-      row.missing = !refuted ? "还缺能反驳这一说法的具体反例或明确原文" : !dated ? "还缺在同一处写明事件和年份的原文" : unverifiedValue ? "还缺与具体数值或条件一致的原句" : check?.gap || row.missing || (stale ? "适用于所问时间和地点的最新规定或公告" : "能直接证明这项判断的原文");
+      if (stale) review.advice = review.twist = false;
+      row.missing = scopeIssue ? scopeIssue : !refuted ? "还缺能反驳这一说法的具体反例或明确原文" : !dated ? "还缺在同一处写明事件和年份的原文" : unverifiedValue ? "还缺与具体数值或条件一致的原句" : check?.gap || row.missing || (stale ? "适用于所问时间和地点的最新规定或公告" : "能直接证明这项判断的原文");
     }
     row.evidence = row.evidence.flatMap((e): Evidence[] => {
       if (e.stance === "background") return [e];

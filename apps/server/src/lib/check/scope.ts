@@ -1,0 +1,77 @@
+import type { Evidence, Point } from "./types.js";
+
+export type SourceScope = {
+  id: number;
+  /** 规定适用的具体地区。全国性条文、非地方性事实留空。 */
+  region: string;
+  /** 该句本身能否证明已生效的长期规则或稳定事实。 */
+  lasting: boolean;
+};
+
+export function currentSource(page: Evidence["page"], today: string) {
+  const age = Date.parse(today) - Date.parse(page.date);
+  return Number.isFinite(age) && age >= -86_400_000 && age <= 365 * 86_400_000 && !page.site.endsWith(".wikipedia.org");
+}
+
+const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
+const occasions = /元旦|春节|除夕|清明|劳动节|五一|端午|中秋|国庆|假期|暑运|春运|寒假|暑假|演出|赛事|节假日|活动|限行|班次|排班|票价|开放时间|holiday|schedule/i;
+const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
+
+export function scopedPoint(point: Point) {
+  const text = point.quote + " " + point.claim;
+  return !!point.timeSensitive || policy.test(text) || occasions.test(text);
+}
+
+/** 问某年执行或举办的安排，须找到当期依据。旧规出台年份本身不等于所问年份。 */
+function occasionYear(text: string, year: number) {
+  const years = (text.match(/(?:19|20)\d{2}(?=年|[./-]\d|\s|$)/g) ?? []).map(Number);
+  const future = years.find(y => y > year);
+  if (future) return future;
+  if (!occasions.test(text)) return;
+  if (/明年|next year/i.test(text)) return year + 1;
+  if (/今年|this year/i.test(text)) return year;
+  if (/去年|last year/i.test(text)) return year - 1;
+  if (years.length && !/(?:自|从)\s*(?:19|20)\d{2}年.{0,15}(?:起|开始|实施|施行)/.test(text)) return years[0];
+}
+
+function namesYear(text: string, year: number, published: string) {
+  if (new RegExp(`(?:^|[^0-9])${year}(?:年|[./-]|\\b)`).test(text)) return true;
+  const base = Number(published.slice(0, 4));
+  return (base === year && /今年|本年度|this year/i.test(text)) ||
+    (base + 1 === year && /明年|次年|next year/i.test(text)) ||
+    (base - 1 === year && /去年|上年度|last year/i.test(text));
+}
+
+// 区域只从明确的限制语提取，不把转载网站的所在地当作条文的适用地。
+function localRule(quote: string) {
+  return /(?:^|[，。：“、；\s])(?:目前|现行|按照|根据|限于|仅限|在|自)?([\p{Script=Han}]{2,5}(?:市|省|自治区|特别行政区|县))(?=职工|居民|参保|办理|规定|实行|执行|实施|施行|适用|范围|医保|社保|政策|补贴|行政区域)/u.exec(quote)?.[1];
+}
+
+/** 每条引文单独过关，近期材料不能替同一分点的旧材料证明时效。 */
+export function scopeGap(point: Point, item: Evidence, scope: SourceScope | undefined, today: string, original: string) {
+  if (!scopedPoint(point)) return "";
+  const { page, quote } = item;
+  const asked = point.quote + " " + point.claim;
+  const at = page.text.indexOf(quote);
+  const lead = at > 0 ? page.text.slice(Math.max(0, at - 120), at).split(/[。！？”\n]/u).at(-1) : "";
+  const region = localRule(quote) || localRule((lead ?? "") + quote) || scope?.region.trim();
+  if (region && !/^(?:全国|全国性|中国|无|none|national)$/i.test(region)) {
+    const name = region.replace(/(?:自治区|特别行政区|[省市县])$/u, "");
+    if (name.length < 2 || !asked.includes(name) || !(original.includes(name) || point.quote.includes(name))) {
+      return "还缺适用于所问地区的依据，不能把一地的规则直接套用。";
+    }
+  }
+  const year = occasionYear(asked, Number(today.slice(0, 4)));
+  // 年份必须落在引用原句上。标题中的年份不能替另一年的引文补条件。
+  const dated = year && namesYear(quote, year, page.date);
+  if (year && !dated) return `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`;
+  if (!scope) return "还缺能确认适用时间和地区的依据。";
+  if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
+  if (currentSource(page, today)) return "";
+  const historic = dated && year < Number(today.slice(0, 4)) && !/现行|当前|现在|仍然|还[能可在]|至今|currently|still/i.test(asked);
+  if (historic) return "";
+  if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年.{0,24}(?:施行|实施|生效|执行)/.test(quote))) {
+    return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
+  }
+  return "";
+}

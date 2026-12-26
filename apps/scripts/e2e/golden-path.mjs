@@ -262,6 +262,38 @@ function coversFacts(point) {
     (e.role === "support" || e.role === "contradict") && e.facts?.includes(i)));
 }
 
+// 同一条危险操作在结果、预览、历史和别人打开的分享页都要能看到相同提示。
+async function checkWarning(tab, s, expected, originals, surfaces, problems) {
+  const flagged = s.claims.flatMap((c, i) => c.harm ? [{ c, i }] : []);
+  const headline = s.conclusion ? await text("[data-headline]", tab) : "";
+  if ((headline === "别照做") !== !!flagged.length) problems.push("warning rendering");
+  if (expected === false && flagged.length) problems.push("unexpected warning");
+  if (!expected) return;
+  const target = flagged.find(({ c }) => c.harm === expected && originals.every(pattern =>
+    new RegExp(pattern, "iu").test(c.originalSpan ? s.originalClaim.slice(c.originalSpan.start, c.originalSpan.end) : c.text)));
+  if (!target || headline !== "别照做") { problems.push("missing action warning"); return; }
+  const index = target.i + 1;
+  const carries = value => value.includes("别照做") && (s.claims.length === 1 ||
+    [...value.matchAll(/第 ([\d、]+) 点/g)].some(m => m[1].split("、").includes(String(index))));
+  if (!carries(await text("[data-headline] >> xpath=..", tab))) problems.push("warning point");
+  if (!surfaces) return;
+  if (!carries(await tab.getByLabel("完整回复", { exact: true }).inputValue())) problems.push("reply warning");
+  await tab.locator("[data-share]").click();
+  const link = await tab.locator("[data-share-url]").getAttribute("href", { timeout: 15_000 });
+  if (!link) throw new Error("Missing share link");
+  const viewer = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  try {
+    await viewer.goto(new URL(link, baseUrl).href);
+    await viewer.locator("[data-headline]").waitFor();
+    if (!carries(await text("[data-headline] >> xpath=..", viewer))) problems.push("shared warning");
+  } finally { await viewer.close(); }
+  const path = new URL(tab.url()).pathname;
+  await tab.getByRole("button", { name: "查过的" }).click();
+  const saved = tab.getByRole("dialog").locator(`a[href="${path}"]`);
+  await saved.getByText("别照做", { exact: true }).waitFor({ timeout: 5000 }).catch(() => problems.push("history warning"));
+  await tab.getByRole("button", { name: "关闭", exact: true }).click();
+}
+
 // 批量验收从页面提交。预期和独立证据条件只在读回结果后使用，不发送给核查服务。
 async function exerciseInputs(items) {
   if (!Array.isArray(items) || !items.length) throw new Error("No browser cases");
@@ -274,7 +306,7 @@ async function exerciseInputs(items) {
     watchErrors(tab);
     try {
       while (queue.length) {
-        const { ix, input = "", image, width, labels, answer, proof, sameQuote, sourceTitles, excludeSourceTitles, exclude, count, exact, local, question } = queue.shift();
+        const { ix, input = "", image, width, labels, answer, proof, sameQuote, sourceTitles, excludeSourceTitles, warning, warningOn = [], checkSurfaces, excludeEvidence, exclude, count, exact, local, question } = queue.shift();
         const file = `${out}/case-${ix}`;
         try {
           if (!labels?.length || (!input && !image)) throw new Error("Provide a real input and expected outcomes");
@@ -318,6 +350,8 @@ async function exerciseInputs(items) {
           if (s.conclusion && !["unresolved", "disputed", "opinion", "uncheckable"].includes(label) &&
               !s.claims.some(c => c.reason && heading.includes(c.reason))) problems.push("unbound summary");
           if (!labels.includes(label)) problems.push("outcome");
+          await checkWarning(tab, s, warning, warningOn, checkSurfaces, problems);
+          if (excludeEvidence?.some(pattern => cites.some(e => new RegExp(pattern, "iu").test(e.quote)))) problems.push("out-of-scope citation");
           if (s.reusedFrom) problems.push("cached");
           if (count && s.claims.length !== count) problems.push("point count");
           if (question && (!matches(s.question || "", question) || !body.includes(s.question) || s.sources.length || s.claims.length || status !== "clarify")) problems.push("clarification");
