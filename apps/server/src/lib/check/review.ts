@@ -42,7 +42,7 @@ complete 仅当选中的原句合起来能证实本点 facts 的每个事实，�
 如果 complete 为假，只有一个原分句已独立、完整回答本点，其余全是题外扩展时，core 逐字复制该分句。删去任何条件、范围、转折、风险说明会导致误解时，core 留空。该句在 proof 中仍须有直接依据。
 当 requireCounter 为真，必须从直接引文逐字复制反例或明确否定原命题的短语到 counter。只说明“通常、主要”不能证明某个具体例外确实存在；找不到例外时留空并说明缺口。
 当 requireEvent 为真，event 要从同时写有答案年份的同一条引文逐字抄出所问事件的动作短语，不带年份。日期对应不同事件或只有准备阶段时留空并拒绝。
-current 表示原句适用于所问时期。非时效问题填 true。对于现行政策、服务范围、价格或出行安排，过往的试点、预告、旧报道不能单独证明今天仍然有效；核对适用地域和生效期，存在更新、冲突或无法确认时填 false。
+current 按各 point 的 timeSensitive 判断原句是否适用于所问时期。非时效点填 true，不受其他点的时效要求影响。对于现行政策、服务范围、价格或出行安排，过往的试点、预告、旧报道不能单独证明今天仍然有效；核对适用地域和生效期，存在更新、冲突或无法确认时填 false。
 最后分别审查 advice 和 twist。每一项中所有确定陈述都能由已通过的原句推出才填 true。只要夹带引文未给出的日期、动作、数字、办理渠道、限定或额外推论，该项就填 false。缺证时 queries 给一到三条换个找法的公开主题检索词，排除个人信息和链接。`;
 
 // 同主题但日期、金额等不同的句子很容易误过语义复核。让展示文本中的具体数字还能在原句中对上。
@@ -53,7 +53,7 @@ function numbers(text: string) {
     .replace(/(?<![\d.])\.(?=\d)/g, "0.").replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, "").replace(/\[\d+\]/g, "").replace(/−/g, "-");
   const values = [...normalized.matchAll(/(?<![\d.])(-?\d+(?:\.\d+)?)(%|万|亿)?/g)];
   return values.map(([, n, suffix]) => {
-    const digits = n.replace(/^(-?)0+(?=\d)/, "$1");
+    const digits = n.replace(/^(-?)0+(?=\d)/, "$1").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
     if (suffix !== "万" && suffix !== "亿") return digits + (suffix || "");
     const [whole, fraction = ""] = digits.split(".");
     const offset = suffix === "万" ? 4 : 8;
@@ -88,8 +88,10 @@ export function quantitiesMatch(text: string, evidence: Evidence[]) {
   }
   if (/\p{Script=Han}/u.test(raw)) {
     // 原文只说明服务存在时，不能额外断言办理动作和收费条件。
-    const conditions = text.match(/预约|检疫|退费|退款|免费|缴费|实名|补贴|罚款|提前|截止|生效/g) ?? [];
-    if (conditions.some(term => !raw.includes(term))) return false;
+    const normalize = (s: string) => s.replace(/免收费用|不收取费用|不收费|无需付费/g, "免费").replace(/退费|退还费用|退还款项/g, "退款");
+    const conditions = normalize(text).match(/预约|检疫|退款|免费|缴费|实名|补贴|罚款|提前|截止|生效/g) ?? [];
+    const source = normalize(raw);
+    if (conditions.some(term => !source.includes(term))) return false;
   }
   return numbers(text).every(n => values.has(n));
 }
@@ -122,7 +124,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
   if (!entries.length) return;
 
   const points = rows.map(row => ({
-    point: row.point.id, requireCounter: needsCounterexample(row), requireEvent: !!eventYear(row), kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
+    point: row.point.id, timeSensitive: row.point.timeSensitive ?? ctx.timeSensitive, requireCounter: needsCounterexample(row), requireEvent: !!eventYear(row), kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
     citations: entries.flatMap(({ row: owner, e }, id) => {
       if (owner !== row) return [];
       const at = e.page.text.indexOf(e.quote);
@@ -134,7 +136,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
   const review = await callJson<Review>({
     step: "weigh", env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 3000,
     system: instructions,
-    user: JSON.stringify({ today: ctx.today, timeSensitive: ctx.timeSensitive, points, advice: draft.advice, twist: draft.twist }),
+    user: JSON.stringify({ today: ctx.today, points, advice: draft.advice, twist: draft.twist }),
     schema,
   });
   ctx.record("review", review);
@@ -144,10 +146,12 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     const check = checks.length === 1 ? checks[0] : undefined;
     const allowed = new Set<Evidence>();
     const facts = factsOf(row.reason);
+    const sensitive = row.point.timeSensitive ?? ctx.timeSensitive;
+    const allowShortening = ctx.allowShortening && !sensitive;
     let unverifiedValue = false;
     // 只能摘用已单独核过的完整分句，不能让模型生成一条未经审核的新摘要。
     const core = facts.indexOf(check?.core?.trim().replace(/[。；，]+$/, "") || "");
-    const shortened = ctx.allowShortening && !check?.complete && !row.harm && facts.length > 1 && core >= 0 &&
+    const shortened = allowShortening && !check?.complete && !row.harm && facts.length > 1 && core >= 0 &&
       facts[core].length >= 4 && !/除非|如果|只有|仅限|不过|前提|除外|风险|条件|例外|视情况|except|unless|however/i.test(row.reason);
     const retained = shortened ? [facts[core]] : facts;
     // 仅一个分句时，复核者偶尔会把两条依据各放一个数组。此时归属唯一，多分句仍须逐项对齐。
@@ -171,7 +175,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       return true;
     });
     const direct = row.evidence.filter(e => allowed.has(e));
-    const stale = ctx.timeSensitive && (!check?.current || direct.some(e => !currentSource(e.page, ctx.today)));
+    const stale = sensitive && (!check?.current || direct.some(e => !currentSource(e.page, ctx.today)));
     const year = eventYear(row);
     const event = check?.event?.trim();
     const dated = !year || (event && /\p{L}{2,}/u.test(event)
@@ -185,7 +189,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       direct.some(e => e.stance === "refutes" && allowed.has(e) && e.quote.includes(counter)));
     const witness = counter && direct.find(e => e.stance === "refutes" && e.quote.includes(counter));
     // 对绝对说法，若已有完整中文反例就直接展示原文，不让摘要额外补写行为或细节。
-    if (check?.complete && row.label === "false" && needsCounterexample(row) && !row.harm && ctx.allowShortening && !stale &&
+    if (check?.complete && row.label === "false" && needsCounterexample(row) && !row.harm && allowShortening && !stale &&
         witness && dated && !unverifiedValue && [...bigrams(row.point.claim)].some(term => witness.quote.includes(term)) && /\p{Script=Han}{5}/u.test(witness.quote) && witness.quote.length <= 100 &&
         !/^(它|他|她|这|该|其中|但|例如|此前|此外)/.test(witness.quote) && !/[：:]$/.test(witness.quote)) {
       row.reason = witness.quote.trim().replace(/[。！？，；]+$/, "") + "。";
@@ -206,7 +210,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     }
     row.evidence = row.evidence.flatMap((e): Evidence[] => {
       if (e.stance === "background") return [e];
-      if (!allowed.has(e)) return stale && ctx.timeSensitive ? [{ ...e, stance: "background" }] : [];
+      if (!allowed.has(e)) return stale ? [{ ...e, stance: "background" }] : [];
       return complete ? [e] : [{ ...e, stance: "background" }];
     });
   }

@@ -95,11 +95,11 @@ const sentence = (text = "") => { const t = text.trim(); return t && !/[。！�
 
 export async function weigh(message: string, points: Point[], pages: Page[], today: string, lostQuotes: string[], ctx: ExecutionBudget & { env: Record<string, string>; timeSensitive: boolean; gaps?: string[] }): Promise<Draft> {
   // S1 是 pages 的第一页，verify.ts 照这个编号找回网页。
-  const pageTexts = pages.map((p, i) => `【S${i + 1}】${ctx.timeSensitive && !currentSource(p, today) ? "（历史或无日期，仅可作背景）" : ""}${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
-  const asked = points.map((p) => `${p.id}${p.main ? "（主要）" : ""}${p.kind === "question" ? "（提问）" : p.kind === "forecast" ? "（预测）" : ""}：${p.claim}`).join("\n");
+  const pageTexts = pages.map((p, i) => `【S${i + 1}】${ctx.timeSensitive && !currentSource(p, today) ? "（对现行问题仅作背景）" : ""}${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
+  const asked = points.map((p) => `${p.id}${p.timeSensitive ? "（需近期依据）" : ""}${p.main ? "（主要）" : ""}${p.kind === "question" ? "（提问）" : p.kind === "forecast" ? "（预测）" : ""}：${p.claim}`).join("\n");
   const draft = await callJson<Partial<Draft> & Pick<Draft, "label">>({
     step: "weigh", system, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 12000,
-    user: `今天是 ${today}。${ctx.timeSensitive ? "这是时效性问题，优先找近期直接依据。超一年的旧报道和日期不明的页面只能列为背景。把确认过的部分与还要查的条件分开，勿对具体班次、期限或手续作无引文保证。" : ""}\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${ctx.gaps?.length ? "\n上轮未解决的问题（只作核对线索，不是证据）：" + ctx.gaps.join("；") : ""}${lostQuotes.length ? `\n\n以下引文无法唯一定位。重新判，quote 逐字抄录足以区分对象的连续上下文，列表带上引导句，不能只抄单个重复词组：\n${lostQuotes.join("\n")}` : ""}`,
+    user: `今天是 ${today}。${ctx.timeSensitive ? "仅对标有“需近期依据”的点，超一年的旧报道和日期不明的页面只能列为背景。其他点按所问年代和内容核查。把确认过的部分与还要查的条件分开，勿对具体班次、期限或手续作无引文保证。" : ""}\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${ctx.gaps?.length ? "\n上轮未解决的问题（只作核对线索，不是证据）：" + ctx.gaps.join("；") : ""}${lostQuotes.length ? `\n\n以下引文无法唯一定位。重新判，quote 逐字抄录足以区分对象的连续上下文，列表带上引导句，不能只抄单个重复词组：\n${lostQuotes.join("\n")}` : ""}`,
   });
   return {
     label: draft.label, twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [], topics: draft.topics ?? [],

@@ -89,7 +89,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     budget.signal?.throwIfAborted();
     note("weigh", draft);
     publish({ activity: "review" });
-    return verifyDraft(points, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: !plan.timeSensitive && plan.field !== "health", record: note });
+    return verifyDraft(points, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
   };
   let verdict = await judge(ctx);
   if (timeLeft() <= SECOND_ROUND_NEEDS_MS) return finish(verdict);
