@@ -24,9 +24,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const post = (body: unknown): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const runPath = (id: string) => `/api/investigations/${encodeURIComponent(id)}`;
 
-const start = (what: { claim: string; images: string[] } | { again: string }) =>
+const start = (what: { claim: string; images: string[]; fresh: boolean } | { again: string }) =>
   call<{ runId: string }>("/api/investigations", post({ ...what, clientRequestId: crypto.randomUUID() }));
-export const startCheck = (message: string, images: string[]) => start({ claim: message, images });
+export const startCheck = (message: string, images: string[], fresh = false) => start({ claim: message, images, fresh });
 /** 用那一次贴的原文和原图重新查。 */
 export const checkAgain = (runId: string) => start({ again: runId });
 export const loadRun = (id: string, signal?: AbortSignal) => call<Run>(runPath(id), { signal });

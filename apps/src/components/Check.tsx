@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Link2, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
 import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
 import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
+import { editRun, rememberAgain, useDraft } from "@/lib/draft";
 import { navigate } from "@/lib/route";
 import { LONG_MESSAGE, Message } from "./Message";
 import "./report.css";
@@ -38,6 +39,7 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
       <p role="status" className="sr-only">{now}</p>
       <div className={cx("flex min-w-0 flex-col gap-4", compare && "lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-3")}>
         <Message text={text} points={points} />
+        {run && over ? <EditMessage run={run} /> : null}
         {snapshot.notice ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
       </div>
       <div className="flex min-w-0 flex-col gap-8">
@@ -46,6 +48,13 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
       </div>
     </main>
   );
+}
+
+function EditMessage({ run }: { run: Run }) {
+  const { busy } = useDraft();
+  return <Button look="quiet" className="self-start" disabled={busy} onClick={() => {
+    if (editRun(run)) navigate({ view: "home" });
+  }}>编辑后再查</Button>;
 }
 
 const STEPS = ["读懂这段话，看要查哪几点", "打开网页找依据", "对着网页原文逐点判断"] as const;
@@ -172,7 +181,7 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
         <p className="pt-4">
           {day ? `${snapshot.reusedFrom ? "本次沿用" : ""}${day}的核查结果。` : ""}AI 的判断可能出错。{used.size ? "引文已经逐字核对，重要信息请打开来源确认。" : ""}
         </p>
-        {snapshot.reusedFrom && run ? <Again run={run} label="重新查一次" /> : null}
+        {run ? <Again run={run} label="重新查一次" /> : null}
       </footer>
     </>
   );
@@ -254,10 +263,12 @@ function Stopped({ snapshot, points, run }: { snapshot: Snapshot; points: PointV
 function Again({ run, label, look }: { run: Run; label: string; look?: "dark" }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const go = async () => {
+  const go = async (button: HTMLButtonElement) => {
     setBusy(true);
     try {
-      navigate({ view: "check", id: (await checkAgain(run.runId)).runId });
+      const { runId } = await checkAgain(run.runId);
+      rememberAgain(run.runId, runId);
+      if (button.isConnected) navigate({ view: "check", id: runId });
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -265,7 +276,7 @@ function Again({ run, label, look }: { run: Run; label: string; look?: "dark" })
   };
   return (
     <div className="mt-5 flex flex-col items-start gap-3">
-      <Button look={look} onClick={go} disabled={busy} data-again><RotateCcw className="size-4" aria-hidden />{label}</Button>
+      <Button look={look} onClick={(event) => void go(event.currentTarget)} disabled={busy} data-again><RotateCcw className="size-4" aria-hidden />{label}</Button>
       {error ? <Problem>{error}</Problem> : null}
     </div>
   );
