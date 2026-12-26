@@ -62,7 +62,10 @@ function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], 
       const ageDays = published ? Math.max(0, (Date.now() - Date.parse(published)) / 86_400_000) : Infinity;
       const freshness = plan?.timeSensitive ? 0.5 / (1 + ageDays / 180) : 0;
       // 历史问题优先打开当期且同主题的网页，不能按年代代替原句复核。
-      const inPeriod = !plan?.timeSensitive && plan?.year && published?.startsWith(plan.year) && (matched || business) ? 1 : 0;
+      const years = plan?.years ?? [];
+      const namedYear = years.some(year => source.title.includes(year + "年"));
+      const publishedInYear = years.some(year => published?.startsWith(year));
+      const inPeriod = (matched || business) && !plan?.timeSensitive ? (namedYear ? 1.5 : publishedInYear ? 1 : 0) : 0;
       const weight = (host.endsWith(".wikipedia.org") ? -0.14 : 0) + freshness + inPeriod + Math.min(3, matched) * 0.28 + Math.min(6, topicMatches) * 0.24 + Math.min(4, business) * 0.35;
       byUrl.set(url, { ...source, url, score: points + weight + Math.min(overlap, 2) * 0.12 + (OFFICIAL.test(host) ? 0.15 : 0) + (CHECKS_FACTS.test(host) ? 0.15 : 0) });
     });
@@ -79,7 +82,7 @@ function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], 
   return [...byUrl.values()].sort((a, b) => b.score - a.score).filter((hit) => {
     const host = hostOf(hit.url);
     const n = perSite.get(host) ?? 0;
-    const limit = (plan?.timeSensitive || plan?.year) && host.endsWith(".cctv.com") ? 5 : MAX_PER_SITE;
+    const limit = (plan?.timeSensitive || plan?.years.length) && host.endsWith(".cctv.com") ? 5 : MAX_PER_SITE;
     if (n >= limit && (n >= limit + exact.size || !exact.has(hit.title.toLowerCase()))) return false;
     perSite.set(host, n + 1);
     return true;
