@@ -6,26 +6,17 @@ import type { PublishedRunResult } from "./runStore.js";
 
 const REUSE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-function normalized(text: string): string {
-  return text
-    .trim()
-    .replace(/[！-～]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-    .replace(/　/g, " ")
-    .toLowerCase()
-    .replace(/[\s\p{P}~`^|]/gu, "");
-}
-
 export function findReusableResult(runs: RunService, message: string, now = Date.now()): PublishedRunResult | null {
-  const key = normalized(message);
-  // 带链接的不复用：网址没变，里面的文章可能改了。
-  if (!key || /https?:\/\//.test(message)) return null;
+  // 请求入库前已去掉首尾空白。单位大小写、内部空格和标点都可能改变含义。
+  const key = message.trim();
+  if (!key || /https?:\/\//i.test(key)) return null;
   const since = now - REUSE_WINDOW_MS;
   for (const candidate of runs.listReuseCandidates(since)) {
-    if (normalized(candidate.message) !== key) continue;
+    if (candidate.message !== key) continue;
     const result = runs.getResult(candidate.runId);
     const snapshot = result?.snapshot;
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
-    if (!snapshot || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
+    if (!snapshot || snapshot.originalClaim !== key || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
     try {
       createRunRecorder(candidate.runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
     } catch {
