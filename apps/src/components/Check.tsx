@@ -143,14 +143,26 @@ function WorkSoFar({ points, read }: { points: PointView[]; read?: ReturnType<ty
   );
 }
 
-function Opened({ title, pages, used }: { title: string; pages: ReturnType<typeof openedPages>; used?: ReadonlySet<string> }) {
+function Opened({ title, pages, used, defaultOpen, quiet, preview }: {
+  title: string;
+  pages: ReturnType<typeof openedPages>;
+  used?: ReadonlySet<string>;
+  defaultOpen?: boolean;
+  quiet?: boolean;
+  preview?: number;
+}) {
   return (
-    <details className="group border-y border-line">
-      <summary className="flex min-h-12 items-center justify-between gap-3 text-base">
+    <details open={defaultOpen} className={cx("group/opened", quiet ? "mt-2" : "border-y border-line")}>
+      <summary className={cx(
+        "flex items-center gap-2",
+        quiet ? "min-h-11 text-sm text-soft hover:text-ink" : "min-h-12 justify-between gap-3 text-base",
+      )}>
         {title}
-        <ChevronDown className="size-5 shrink-0 text-soft transition-transform group-open:rotate-180" aria-hidden />
+        <ChevronDown className={cx(quiet ? "size-4" : "size-5", "shrink-0 text-soft transition-transform group-open/opened:rotate-180")} aria-hidden />
       </summary>
-      <PageList pages={pages} used={used} />
+      <div className={quiet ? "mt-1 text-ink" : undefined}>
+        <PageList pages={pages} used={used} preview={preview} />
+      </div>
     </details>
   );
 }
@@ -172,6 +184,10 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
   const pending = label === "unresolved" || label === "disputed";
   const read = openedPages(snapshot);
   const used = new Set(points.flatMap((point) => point.quotes.filter((quote) => quote.role !== "background").map((quote) => quote.source.id)));
+  const shown = new Set(points.flatMap((point) => point.quotes.map((quote) => quote.source.id)));
+  const extra = read.filter((page) => !shown.has(page.id));
+  const expandPages = pending && extra.length > 0;
+  const pageKey = `${run?.runId ?? snapshot.checkedAt ?? snapshot.originalClaim}`;
   const day = dayOf(snapshot.reusedFrom?.checkedAt ?? snapshot.checkedAt ?? run?.createdAt);
   return (
     <>
@@ -198,12 +214,25 @@ function Result({ snapshot, points, run }: { snapshot: Snapshot; points: PointVi
           <ul className="flex flex-col gap-6">{points.map((point) => <Point key={point.id} point={point} alone={alone} />)}</ul>
         </section>
       ) : null}
-      <footer className="text-sm text-soft">
-        {read.length ? <div className="text-ink"><Opened title={`一共打开了 ${read.length} 个网页，用上 ${used.size} 个`} pages={read} used={used} /></div> : null}
-        <p className="pt-4">
+      {expandPages ? (
+        <section data-opened-pages>
+          <Opened
+            key={`${pageKey}-open`}
+            title={shown.size ? `还查过另外 ${extra.length} 个网页` : `查过的 ${extra.length} 个网页`}
+            pages={extra}
+            defaultOpen
+            preview={5}
+          />
+        </section>
+      ) : null}
+      <footer className={cx("text-sm text-soft", !expandPages && "border-t border-line pt-4")}>
+        <p>
           {day ? `${snapshot.reusedFrom ? "本次沿用" : ""}${day}的核查结果。` : ""}{computed ? "按输入的数值在本地计算，无需查找网页。" : "AI 的判断可能出错。"}{used.size ? "引文已经逐字核对，重要信息请打开来源确认。" : ""}
         </p>
         {snapshot.timeSensitive && read.length ? <p className="mt-2">规定和办理条件可能变化，请以发布机构的最新说明为准。</p> : null}
+        {!expandPages && extra.length > 0 ? (
+          <Opened key={`${pageKey}-quiet`} title={`另查阅了 ${extra.length} 个网页`} pages={extra} quiet />
+        ) : null}
         {run ? <Again run={run} label={pending ? "重新查找依据" : "重新查一次"} /> : null}
       </footer>
     </>
