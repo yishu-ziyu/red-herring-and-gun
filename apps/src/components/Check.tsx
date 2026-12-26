@@ -1,5 +1,5 @@
 /** 核查页：正在查、查完了、没查成、别人分享来的，都是这一页。原话先出现，结论长在它旁边。 */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check as Tick, ChevronDown, CircleAlert, CircleCheck, CircleHelp, CircleStop, CircleX, Copy, Link2, LoaderCircle, RotateCcw, TriangleAlert } from "lucide-react";
 import { checkAgain, createShare, isOver, stopCheck, type Run, type Snapshot } from "@/lib/api";
 import { dayOf, messageOf, openedPages, pointsOf, replyText, siteOf, TONE_TEXT, verdictOf, WHY_STOPPED, type PointView } from "@/lib/present";
@@ -201,14 +201,26 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const preview = useRef<HTMLDetailsElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const reply = replyText(snapshot, url);
   const copy = async (what: "reply" | "link", text: string) => {
     setError("");
     try {
       await navigator.clipboard.writeText(text);
       setDone(what);
-      window.setTimeout(() => setDone(""), 2500);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setDone(""), 2500);
     } catch {
-      setError(what === "link" ? `这个浏览器不让复制，手动选中链接：${text}` : "这个浏览器不让复制，手动选中上面的文字吧");
+      setDone("");
+      if (what === "reply" && preview.current) {
+        preview.current.open = true;
+        field.current?.focus();
+        field.current?.select();
+      }
+      setError(what === "link" ? `这个浏览器不让复制，手动选中链接：${text}` : "无法自动复制，请在回复框里手动复制全文。");
     }
   };
   const share = async () => {
@@ -227,7 +239,7 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   return (
     <div className="mt-6 flex flex-col gap-3">
       <div className="report-actions flex flex-wrap gap-2" aria-live="polite">
-        <Button look="plain" onClick={() => copy("reply", replyText(snapshot, url))} data-copy-reply>
+        <Button look="plain" onClick={() => copy("reply", reply)} data-copy-reply>
           {done === "reply" ? <Tick className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
           {done === "reply" ? "已复制回复" : "复制回复"}
         </Button>
@@ -238,6 +250,12 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
           </Button>
         ) : null}
       </div>
+      <details ref={preview} className="text-sm">
+        <summary className="min-h-11 cursor-pointer py-2.5 text-soft hover:text-ink">预览完整回复</summary>
+        <textarea ref={field} readOnly aria-label="完整回复" rows={7} value={reply}
+          className="block w-full resize-y rounded-[10px] border border-line bg-card p-3 text-base" />
+        <Button look="quiet" onClick={() => { field.current?.focus(); field.current?.select(); }}>全选回复</Button>
+      </details>
       {url ? <p className="text-sm text-soft">谁有这条链接都能看，30 天后失效：<a data-share-url href={url} className="underline underline-offset-4">{url}</a></p> : null}
       {error ? <Problem>{error}</Problem> : null}
     </div>
