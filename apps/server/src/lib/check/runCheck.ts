@@ -13,6 +13,7 @@ import { combineRounds, fromPoints, verdictWithoutSearch, verifyDraft } from "./
 import { toSnapshot, type CheckState } from "./snapshot.js";
 import type { Page, Verdict } from "./types.js";
 import { publicPlan } from "../search/publicSearch.js";
+import { agedBasis } from "./review.js";
 import { understand } from "./understand.js";
 import { weigh } from "./weigh.js";
 
@@ -41,7 +42,11 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     return snapshot;
   };
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
-  const finish = (verdict: Verdict): CheckResult => ({ outcome: "completed", snapshot: publish({ phase: "complete", verdict }) });
+  const finish = (verdict: Verdict): CheckResult => {
+    const aged = agedBasis(verdict.points, today());
+    const basis = aged === undefined ? "" : `依据的网页${aged ? `是 ${aged.slice(0, 4)} 年的` : "没写日期"}，没查到之后有改动。`;
+    return { outcome: "completed", snapshot: publish({ phase: "complete", verdict, notice: `${state.notice ?? ""}${basis}` }) };
+  };
   const keep = (page: Page) => {
     if (linkedPages.some(p => p.url === page.url) || state.pages.some(p => p.url === page.url)) return;
     page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt, foundBy: page.foundBy } });

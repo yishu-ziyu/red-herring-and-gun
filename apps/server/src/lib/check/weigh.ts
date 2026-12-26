@@ -68,7 +68,7 @@ const system = `有人收到一段话，想知道能不能信。你对着查到�
 - 材料复述了这个说法，不等于支持它。引文需要直接说明要查的关系，只有主题相关或描述了另一种现象时标 background。缺直接引文时补查词优先用解释这种关系的英文或中文短语。
 - “有关联”不等于“造成”，一项初步研究不等于已经证实。
 - 发布规定的机构、法规原文、做研究的机构，分量最重；引用它们的报道其次；没写出处的文章最轻。几页互相转载，只算一份。
-- 对现行规定，按生效日期和地域核对。旧试点和历史报道只能作为背景，除非有适用所问时段的权威依据。为防止误导，时效性条件不能用抓取日期证明。
+- 对现行规定，按生效日期和地域核对。规定生效后一直有效到被改掉为止，不因为报道旧就算过期；旧试点、旧价格和历史报道只能作为背景。为防止误导，时效性条件不能用抓取日期证明。
 - 规定以最新的为准。拿旧事、旧图当成刚发生的事，这一点就不属实。
 - 没有材料直接回答，就是 unresolved。没搜到不等于假。
 - 标了“预测”的点还没发生，谁也证实不了：材料能说明它不可能，判 false；其余都判 unresolved。reason 和 advice 写谁预测了什么、有多大把握，不当成一定会发生。
@@ -95,11 +95,11 @@ const sentence = (text = "") => { const t = text.trim(); return t && !/[。！�
 
 export async function weigh(message: string, points: Point[], pages: Page[], today: string, lostQuotes: string[], ctx: ExecutionBudget & { env: Record<string, string>; timeSensitive: boolean; gaps?: string[] }): Promise<Draft> {
   // S1 是 pages 的第一页，verify.ts 照这个编号找回网页。
-  const pageTexts = pages.map((p, i) => `【S${i + 1}】${ctx.timeSensitive && !currentSource(p, today) ? "（对现行问题仅作背景）" : ""}${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
+  const pageTexts = pages.map((p, i) => `【S${i + 1}】${ctx.timeSensitive && !currentSource(p, today) ? "（满一年或没写日期）" : ""}${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
   const asked = points.map((p) => `${p.id}${p.timeSensitive ? "（需近期依据）" : ""}${p.main ? "（主要）" : ""}${p.kind === "question" ? "（提问）" : p.kind === "forecast" ? "（预测）" : ""}：${p.claim}`).join("\n");
   const draft = await callJson<Partial<Draft> & Pick<Draft, "label">>({
     step: "weigh", system, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 12000,
-    user: `今天是 ${today}。${ctx.timeSensitive ? "仅对标有“需近期依据”的点，超一年的旧报道和日期不明的页面只能列为背景。其他点按所问年代和内容核查。把确认过的部分与还要查的条件分开，勿对具体班次、期限或手续作无引文保证。" : ""}\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${ctx.gaps?.length ? "\n上轮未解决的问题（只作核对线索，不是证据）：" + ctx.gaps.join("；") : ""}${lostQuotes.length ? `\n\n以下引文无法唯一定位。重新判，quote 逐字抄录足以区分对象的连续上下文，列表带上引导句，不能只抄单个重复词组：\n${lostQuotes.join("\n")}` : ""}`,
+    user: `今天是 ${today}。${ctx.timeSensitive ? "标有“需近期依据”的点，先用近一年的材料。标了“满一年或没写日期”的材料，写的是已经生效的规定、别的材料也没说它改过，照样可以用来判；写的是价格、班次、活动、名额、试点或预告，只能列为背景。其他点按所问年代和内容核查。把确认过的部分与还要查的条件分开，勿对具体班次、期限或手续作无引文保证。" : ""}\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${ctx.gaps?.length ? "\n上轮未解决的问题（只作核对线索，不是证据）：" + ctx.gaps.join("；") : ""}${lostQuotes.length ? `\n\n以下引文无法唯一定位。重新判，quote 逐字抄录足以区分对象的连续上下文，列表带上引导句，不能只抄单个重复词组：\n${lostQuotes.join("\n")}` : ""}`,
   });
   return {
     label: draft.label, twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [], topics: draft.topics ?? [],
