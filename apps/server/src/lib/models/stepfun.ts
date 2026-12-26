@@ -26,16 +26,6 @@ function reasoningEffort(env: Record<string, string>): ReasoningEffort {
   return raw === "low" || raw === "medium" ? raw : "high";
 }
 
-/**
- * The Token Plan base URL (.../step_plan) serves OpenAI chat at /v1/chat/completions,
- * not at /chat/completions (404); the plain base URL (.../v1) already carries /v1.
- */
-function chatCompletionsUrl(baseUrl: string): string {
-  const base = baseUrl.replace(/\/+$/, "");
-  if (base.includes("/step_plan")) return `${base.replace(/\/v1$/, "")}/v1/chat/completions`;
-  return `${base}/chat/completions`;
-}
-
 function chatText(data: any): string {
   const content = data?.choices?.[0]?.message?.content;
   if (typeof content === "string") return content;
@@ -80,7 +70,7 @@ async function callChat(
     body.temperature = withImages ? 0.1 : 0.3;
     if (!withImages) body.reasoning_effort = reasoningEffort(env);
   }
-  const response = await fetchModel(chatCompletionsUrl(baseUrl), {
+  const response = await fetchModel(`${baseUrl}/chat/completions`, {
     method: "POST",
     signal,
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -108,12 +98,14 @@ export const stepfun: ModelProvider = {
   async call(request) {
     const { env, model, system, user, images, maxTokens, signal } = request;
     const apiKey = envValue(env, "STEPFUN_API_KEY");
-    const baseUrl = (envValue(env, "STEPFUN_BASE_URL") || "https://api.stepfun.com/v1").replace(/\/$/, "");
-    const reply = !images?.length && baseUrl.includes("/step_plan")
+    const base = (envValue(env, "STEPFUN_BASE_URL") || "https://api.stepfun.com/v1").replace(/\/+$/, "");
+    const plan = /\/step_plan(?:\/v1)?$/.test(base);
+    const baseUrl = base.endsWith("/step_plan") ? `${base}/v1` : base;
+    const reply = !images?.length && plan
       // Token Plan text calls speak the Anthropic protocol: Bearer auth, no response_format.
       ? await callMessages({
           label: "StepFun",
-          url: `${baseUrl}/v1/messages`,
+          url: `${baseUrl}/messages`,
           headers: { Authorization: `Bearer ${apiKey}` },
           model,
           system,
