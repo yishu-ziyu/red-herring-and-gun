@@ -1,15 +1,13 @@
-/** Single-process durable runs. Snapshot revisions, event cursors and legacy activity sequences are independent. */
+/** Single-process durable runs. Snapshot revisions and event cursors are independent. */
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
-import { openDatabase } from "./sqliteStore.js";
-import { isPublicActivity, type InvestigationSnapshotV1, type PublicActivity } from "../../../shared/investigation/index.js";
+import { openDatabase, REUSE_CLAIM_SQL } from "./sqliteStore.js";
+import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
+import { ACTIVE_STATUSES, isOver, type HistoryRow, type RunStatus } from "../../../shared/run.js";
 
-const RUN_STATUSES = ["accepted", "extracting", "investigating", "judging", "completed", "cancelling", "cancelled", "interrupted"] as const;
-export type RunStatus = (typeof RUN_STATUSES)[number];
-export type RunKind = "initial" | "follow-up" | "recheck";
-const TERMINAL: ReadonlySet<RunStatus> = new Set(["completed", "interrupted", "cancelled"]);
-export function isTerminalStatus(status: RunStatus): boolean { return TERMINAL.has(status); }
+/** follow-up 只在旧记录里出现。 */
+type RunKind = "initial" | "follow-up" | "recheck";
 
 export type RunRecord = {
   runId: string;
@@ -17,27 +15,24 @@ export type RunRecord = {
   ownerHash: string | null;
   clientRequestId: string | null;
   inputHash: string | null;
-  conversationId: string | null;
-  parentRunId: string | null;
   kind: RunKind;
   status: RunStatus;
   revision: number;
-  snapshot: InvestigationSnapshotV1 | null;
-  lastSeq: number;
+  snapshot: InvestigationSnapshot | null;
   lastEventSeq: number;
   resultId: string | null;
   createdAt: number;
   updatedAt: number;
 };
-export type StoredRunInput = { claim: string; intake: unknown; memoryRecall?: unknown; priorRound?: unknown };
-export type DurableRunEvent = Record<string, unknown> & { runId: string; eventSeq: number; timestamp: number };
+/** claim 是用户贴的整段话。库里已经这么存了，不能改名。 */
+type StoredRunInput = { claim: string; intake: { images: Array<{ dataUrl: string }> } | null };
+type DurableRunEvent = Record<string, unknown> & { runId: string; eventSeq: number; timestamp: number };
 export type PublishedRunResult = {
   resultId: string;
   runId: string;
   revision: number;
   kind: "partial" | "final";
-  snapshot: InvestigationSnapshotV1;
-  report: Record<string, unknown> | null;
+  snapshot: InvestigationSnapshot;
   createdAt: number;
 };
 export type CreateRunInput = {
@@ -46,8 +41,6 @@ export type CreateRunInput = {
   ownerHash?: string | null;
   clientRequestId?: string | null;
   inputHash?: string | null;
-  conversationId?: string | null;
-  parentRunId?: string | null;
   kind?: RunKind;
   input?: StoredRunInput;
   now: number;
@@ -55,29 +48,27 @@ export type CreateRunInput = {
 export type CommitRunInput = {
   events: Record<string, unknown>[];
   status?: RunStatus;
-  snapshot?: InvestigationSnapshotV1;
-  report?: Record<string, unknown>;
+  snapshot?: InvestigationSnapshot;
   publication?: "partial" | "final";
 };
 type RunRow = Omit<RunRecord, "snapshot"> & { snapshot: string | null };
-type ResultRow = Omit<PublishedRunResult, "snapshot" | "report"> & { snapshot: string; report: string | null };
+type ResultRow = Omit<PublishedRunResult, "snapshot"> & { snapshot: string };
 function toRecord(row: RunRow): RunRecord {
-  let snapshot: InvestigationSnapshotV1 | null = null;
+  let snapshot: InvestigationSnapshot | null = null;
   if (row.snapshot) {
-    try { snapshot = JSON.parse(row.snapshot) as InvestigationSnapshotV1; } catch { /* Legacy corrupt snapshots stay unavailable. */ }
+    try { snapshot = JSON.parse(row.snapshot) as InvestigationSnapshot; } catch { /* Legacy corrupt snapshots stay unavailable. */ }
   }
   return {
     runId: row.runId, caseId: row.caseId, ownerHash: row.ownerHash,
     clientRequestId: row.clientRequestId, inputHash: row.inputHash,
-    conversationId: row.conversationId ?? null, parentRunId: row.parentRunId ?? null,
     kind: row.kind ?? "initial", status: row.status, revision: row.revision,
-    snapshot, lastSeq: row.lastSeq, lastEventSeq: row.lastEventSeq ?? 0,
+    snapshot, lastEventSeq: row.lastEventSeq ?? 0,
     resultId: row.resultId ?? null, createdAt: row.createdAt, updatedAt: row.updatedAt,
   };
 }
+const RESULT_COLUMNS = "resultId, runId, revision, kind, snapshot, createdAt";
 function toResult(row: ResultRow): PublishedRunResult {
-  return { ...row, snapshot: JSON.parse(row.snapshot) as InvestigationSnapshotV1,
-    report: row.report ? JSON.parse(row.report) as Record<string, unknown> : null };
+  return { ...row, snapshot: JSON.parse(row.snapshot) as InvestigationSnapshot };
 }
 
 /** Input and diagnostic payloads are private. Never persist transport credentials. */
@@ -104,8 +95,9 @@ function createRunStore(db: DatabaseSync) {
   function appendEvents(run: RunRecord, payloads: Record<string, unknown>[], now: number): DurableRunEvent[] {
     const insert = db.prepare("INSERT INTO run_events (runId, eventSeq, payload, createdAt) VALUES (?, ?, ?, ?)");
     const events = payloads.map((payload, index) => {
-      const event = JSON.parse(json({ ...payload, runId: run.runId, eventSeq: run.lastEventSeq + index + 1, timestamp: now })) as DurableRunEvent;
-      insert.run(run.runId, event.eventSeq, JSON.stringify(event), now);
+      const encoded = json({ ...payload, runId: run.runId, eventSeq: run.lastEventSeq + index + 1, timestamp: now });
+      const event = JSON.parse(encoded) as DurableRunEvent;
+      insert.run(run.runId, event.eventSeq, encoded, now);
       return event;
     });
     if (events.length) db.prepare("UPDATE runs SET lastEventSeq = ?, updatedAt = ? WHERE runId = ?")
@@ -115,7 +107,7 @@ function createRunStore(db: DatabaseSync) {
   function commitInside(runId: string, input: CommitRunInput, now: number): { run: RunRecord; events: DurableRunEvent[]; result?: PublishedRunResult } {
     const current = read(runId);
     if (!current) throw new Error(`run not found: ${runId}`);
-    if (isTerminalStatus(current.status)) return { run: current, events: [] };
+    if (isOver(current.status)) return { run: current, events: [] };
     const status = input.status ?? current.status;
     if (current.status === "cancelling" && (
       !["cancelling", "cancelled", "interrupted"].includes(status) ||
@@ -124,6 +116,7 @@ function createRunStore(db: DatabaseSync) {
         !["cancelling", "cancelled", "interrupted"].includes(String(event.status)))
     )) return { run: current, events: [] };
     const snapshot = input.snapshot ?? current.snapshot;
+    const encodedSnapshot = snapshot ? json(snapshot) : null;
     const revision = current.revision + (input.snapshot ? 1 : 0);
     let result: PublishedRunResult | undefined;
     if (input.publication) {
@@ -132,28 +125,14 @@ function createRunStore(db: DatabaseSync) {
       result = {
         resultId: randomUUID(), runId, revision: last.revision + 1,
         kind: input.publication, snapshot,
-        report: input.report ?? null, createdAt: now,
+        createdAt: now,
       };
-      db.prepare("INSERT INTO run_results (resultId, runId, revision, kind, snapshot, report, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(result.resultId, runId, result.revision, result.kind, json(snapshot), result.report ? json(result.report) : null, now);
-      // Return exactly what was persisted, including credential removal.
-      result = toResult(db.prepare("SELECT * FROM run_results WHERE resultId = ?").get(result.resultId) as ResultRow);
+      db.prepare("INSERT INTO run_results (resultId, runId, revision, kind, snapshot, createdAt) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(result.resultId, runId, result.revision, result.kind, encodedSnapshot, now);
     }
     db.prepare("UPDATE runs SET status = ?, snapshot = ?, revision = ?, resultId = ?, updatedAt = ? WHERE runId = ?")
-      .run(status, snapshot ? json(snapshot) : null, revision, result?.resultId ?? current.resultId, now, runId);
-    const payloads = input.events.map((event) => event.type === "complete" && result
-      ? { ...event, resultId: result.resultId, resultRevision: result.revision } : event);
-    let lastSeq = current.lastSeq;
-    const insertActivity = db.prepare("INSERT OR IGNORE INTO run_activities (runId, seq, activityId, payload) VALUES (?, ?, ?, ?)");
-    for (const event of payloads) {
-      if (event.type !== "investigation_activity") continue;
-      if (!isPublicActivity(event.activity)) throw new Error("Invalid durable investigation activity");
-      const activity = event.activity;
-      insertActivity.run(runId, activity.seq, activity.id, json(activity));
-      lastSeq = Math.max(lastSeq, activity.seq);
-    }
-    if (lastSeq !== current.lastSeq) db.prepare("UPDATE runs SET lastSeq = ? WHERE runId = ?").run(lastSeq, runId);
-    const events = appendEvents(current, payloads, now);
+      .run(status, encodedSnapshot, revision, result?.resultId ?? current.resultId, now, runId);
+    const events = appendEvents(current, input.events, now);
     return { run: read(runId)!, events, ...(result ? { result } : {}) };
   }
   return {
@@ -195,23 +174,13 @@ function createRunStore(db: DatabaseSync) {
     create(input: CreateRunInput): RunRecord {
       return transaction(() => {
         const ownerHash = input.ownerHash ?? null;
-        const parent = input.parentRunId ? read(input.parentRunId) : null;
-        if (input.parentRunId && (!parent || parent.ownerHash !== ownerHash)) throw new Error("Parent run unavailable for this owner");
-        const conversationId = input.conversationId ?? parent?.conversationId ?? randomUUID();
-        if (parent?.conversationId && parent.conversationId !== conversationId) throw new Error("Parent run belongs to another conversation");
-        const conversation = db.prepare("SELECT ownerHash FROM conversations WHERE conversationId = ?").get(conversationId) as { ownerHash: string | null } | undefined;
-        if (conversation && conversation.ownerHash !== ownerHash) throw new Error("Conversation unavailable for this owner");
-        if (!conversation) db.prepare("INSERT INTO conversations (conversationId, ownerHash, createdAt) VALUES (?, ?, ?)").run(conversationId, ownerHash, input.now);
-        db.prepare(`INSERT INTO runs (runId, caseId, ownerHash, clientRequestId, inputHash, conversationId, parentRunId, kind,
+        db.prepare(`INSERT INTO runs (runId, caseId, ownerHash, clientRequestId, inputHash, kind,
           status, revision, snapshot, activities, lastSeq, lastEventSeq, createdAt, updatedAt)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'accepted', 0, NULL, '[]', 0, 0, ?, ?)`)
+          VALUES (?, ?, ?, ?, ?, ?, 'accepted', 0, NULL, '[]', 0, 0, ?, ?)`)
           .run(input.runId, input.caseId, ownerHash, input.clientRequestId ?? null, input.inputHash ?? null,
-            conversationId, input.parentRunId ?? null, input.kind ?? "initial", input.now, input.now);
+            input.kind ?? "initial", input.now, input.now);
         if (input.input) db.prepare("INSERT INTO run_inputs (runId, payload) VALUES (?, ?)").run(input.runId, json(input.input));
-        appendEvents(read(input.runId)!, [
-          { type: "run_started", caseId: input.caseId, conversationId, parentRunId: input.parentRunId ?? null, kind: input.kind ?? "initial", startedAt: input.now },
-          { type: "run_state", status: "accepted", revision: 0 },
-        ], input.now);
+        appendEvents(read(input.runId)!, [{ type: "run_state", status: "accepted", terminal: false }], input.now);
         return read(input.runId)!;
       });
     },
@@ -236,65 +205,59 @@ function createRunStore(db: DatabaseSync) {
           .all(runId, afterEventSeq, Math.min(limit, 1000))) as Array<{ payload: string }>;
       return rows.map((row) => JSON.parse(row.payload) as DurableRunEvent);
     },
-    getResult(runId: string, revision?: number): PublishedRunResult | null {
-      const row = (revision === undefined
-        ? db.prepare("SELECT * FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1").get(runId)
-        : db.prepare("SELECT * FROM run_results WHERE runId = ? AND revision = ?").get(runId, revision)) as ResultRow | undefined;
+    /** 最近一次发布的结果。分享和复用读它；页面读 runs.snapshot。 */
+    getResult(runId: string): PublishedRunResult | null {
+      const row = db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1`).get(runId) as ResultRow | undefined;
       return row ? toResult(row) : null;
     },
-    listReuseCandidates(sinceMs: number, limit = 500): Array<{ runId: string; claim: string }> {
-      return db.prepare(`SELECT r.runId AS runId, json_extract(i.payload, '$.claim') AS claim
-        FROM runs r JOIN run_inputs i ON i.runId = r.runId
-        WHERE r.status = 'completed' AND r.kind IN ('initial', 'recheck')
+    *listReuseCandidates(message: string, sinceMs: number): Iterable<string> {
+      const rows = db.prepare(`SELECT r.runId FROM run_inputs i JOIN runs r ON r.runId = i.runId
+        WHERE ${REUSE_CLAIM_SQL} = ? AND r.status = 'completed' AND r.kind IN ('initial', 'recheck')
           AND COALESCE(json_array_length(i.payload, '$.intake.images'), 0) = 0
           AND COALESCE(json_array_length(i.payload, '$.intake.links'), 0) = 0
-          AND json_type(r.snapshot, '$.reusedFrom') IS NULL
+          AND CASE WHEN json_valid(r.snapshot) THEN json_type(r.snapshot, '$.reusedFrom') IS NULL END
           AND EXISTS (SELECT 1 FROM run_results rr WHERE rr.runId = r.runId AND rr.kind = 'final' AND rr.createdAt >= ?)
-        ORDER BY r.updatedAt DESC, r.runId DESC LIMIT ?`)
-        .all(sinceMs, limit)
-        .filter((row): row is { runId: string; claim: string } => typeof row.claim === "string");
+        ORDER BY r.updatedAt DESC, r.runId DESC`).iterate(message, sinceMs);
+      for (const row of rows) yield row.runId as string;
     },
-    listByOwner(ownerHash: string, limit = 50): RunRecord[] {
+    listByOwner(ownerHash: string, limit = 50): HistoryRow[] {
       const boundedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
-      return (db.prepare("SELECT * FROM runs WHERE ownerHash = ? ORDER BY createdAt DESC, runId DESC LIMIT ?")
-        .all(ownerHash, boundedLimit) as RunRow[]).map(toRecord);
+      // 只把摘要送出 SQLite。旧快照损坏或还没生成时，才读取原始输入。
+      return db.prepare(`WITH recent AS (
+        SELECT runId, status, createdAt, CASE WHEN json_valid(snapshot) THEN snapshot END AS doc
+        FROM runs WHERE ownerHash = ? ORDER BY createdAt DESC, runId DESC LIMIT ?
+      ) SELECT runId, status, createdAt,
+        COALESCE(json_extract(doc, '$.originalClaim'),
+          (SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.claim') END
+           FROM run_inputs WHERE runId = recent.runId), '') AS claim,
+        json_extract(doc, '$.conclusion.label') AS label,
+        CASE WHEN json_type(doc, '$.conclusion') = 'object' AND EXISTS (
+          SELECT 1 FROM json_each(doc, '$.claims') AS point
+          WHERE CASE WHEN point.type = 'object' THEN json_extract(point.value, '$.harm') END IN ('body', 'money')
+        ) THEN '别照做' ELSE '' END AS warning
+        FROM recent ORDER BY createdAt DESC, runId DESC`).all(ownerHash, boundedLimit) as HistoryRow[];
     },
     deleteOwned(runId: string, ownerHash: string): boolean {
       return transaction(() => {
         const current = read(runId);
-        if (!current || current.ownerHash !== ownerHash || !isTerminalStatus(current.status)) return false;
+        if (!current || current.ownerHash !== ownerHash || !isOver(current.status)) return false;
         db.prepare(`UPDATE shares SET revokedAt = COALESCE(revokedAt, ?), projection = '{}'
           WHERE runId = ? OR resultId IN (SELECT resultId FROM run_results WHERE runId = ?)`)
           .run(Date.now(), runId, runId);
-        // All run-private tables have ON DELETE CASCADE; conversation and descendant runs remain intact.
+        // All run-private tables have ON DELETE CASCADE.
         db.prepare("DELETE FROM runs WHERE runId = ?").run(runId);
         return true;
       });
     },
-    listActivities(runId: string, afterSeq = 0): PublicActivity[] {
-      const rows = db.prepare("SELECT payload FROM run_activities WHERE runId = ? AND seq > ? ORDER BY seq ASC").all(runId, afterSeq) as Array<{ payload: string }>;
-      const activities: PublicActivity[] = [];
-      for (const row of rows) {
-        try { activities.push(JSON.parse(row.payload) as PublicActivity); } catch { /* Preserve legacy corrupt-row behavior. */ }
-      }
-      return activities;
-    },
-    markInterruptedOnBoot(lastSnapshotOf: (run: RunRecord) => InvestigationSnapshotV1 | undefined, now = Date.now()): number {
+    markInterruptedOnBoot(lastSnapshotOf: (run: RunRecord) => InvestigationSnapshot, now = Date.now()): number {
       return transaction(() => {
-        // No attempt from the previous process can still be running. Keep its captured input/output.
-        db.prepare(`UPDATE run_attempts SET status = 'failed', finishedAt = ?,
-          error = CASE WHEN error IS NULL OR error = '' THEN 'process-restarted'
-            ELSE error || char(10) || 'process-restarted' END WHERE status = 'running'`).run(now);
-        const rows = db.prepare("SELECT * FROM runs WHERE status NOT IN ('completed', 'interrupted', 'cancelled')").all() as RunRow[];
+        const rows = db.prepare(`SELECT * FROM runs WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")})`).all(...ACTIVE_STATUSES) as RunRow[];
         for (const row of rows) {
           const current = toRecord(row);
           const snapshot = lastSnapshotOf(current);
           commitInside(current.runId, {
-            status: "interrupted", ...(snapshot ? { snapshot, publication: "partial" as const } : {}),
-            events: [
-              ...(snapshot ? [{ type: "investigation_snapshot", investigation: snapshot }] : []),
-              { type: "run_state", status: "interrupted", terminal: true, revision: current.revision + (snapshot ? 1 : 0), reason: "process-restarted" },
-            ],
+            status: "interrupted", snapshot, publication: "partial",
+            events: [{ type: "investigation_snapshot", investigation: snapshot }, { type: "run_state", status: "interrupted", terminal: true }],
           }, now);
         }
         return rows.length;

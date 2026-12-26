@@ -1,6 +1,9 @@
+/** 全部的模型调用就这三处：读图（check/readInput）、读懂（check/understand）、判断（check/weigh）。 */
+export type ModelStep = "vision" | "understand" | "weigh";
+
 export interface ModelRequest {
   env: Record<string, string>;
-  agentId?: string;
+  step: ModelStep;
   model: string;
   system: string;
   user: string;
@@ -14,7 +17,6 @@ export interface ModelReply {
   text: string;
   /** `<provider>:<model>` */
   model: string;
-  reasoning?: string;
 }
 
 export interface ModelProvider {
@@ -22,15 +24,15 @@ export interface ModelProvider {
   vision: boolean;
   apiKeyEnv: string;
   configured(env: Record<string, string>): boolean;
-  modelFor(env: Record<string, string>, agentId: string | undefined, withImages: boolean): string;
+  modelFor(env: Record<string, string>, step: ModelStep, withImages: boolean): string;
   /** Per-attempt timeout for this model; undefined means the caller's default. */
   timeoutMs(env: Record<string, string>, model: string): number | undefined;
-  /** How many timeouts in a row make the router skip this provider for the process. */
+  /** Timeout strikes before temporary cooldown. A successful call clears strikes. */
   skipAfterTimeouts(model: string, timeoutMs: number): number;
   call(request: ModelRequest): Promise<ModelReply>;
 }
 
-export type ProviderFailureKind = "quota" | "auth" | "connect" | "empty" | "http";
+type ProviderFailureKind = "quota" | "auth" | "connect" | "empty" | "http";
 
 export class ProviderError extends Error {
   kind: ProviderFailureKind;
@@ -43,7 +45,7 @@ export class ProviderError extends Error {
   }
 }
 
-/** Out-of-credit replies, shared by model and search providers; any of them parks the provider. */
+/** Quota error patterns shared by model and search providers. */
 export function isQuotaReply(detail: string): boolean {
   return /quota exceeded|insufficient balance|余额不足|额度不足|insufficient.?quota|exceeded your (?:current )?quota|credit(?:s)? (?:exhausted|exceeded|limit)|billing hard limit|over_quota|无可用额度|please top up|usage limit|exceeds your plan|HTTP 402\b/i.test(
     detail
@@ -62,7 +64,7 @@ export function emptyReplyError(label: string, detail: string): ProviderError {
   return new ProviderError("empty", `${label} API 没有返回可解析文本${detail}`);
 }
 
-/** fetch that reports "never reached the server" as a connect failure; the router retries only those. */
+/** Classify fetch failures for connection retries. Empty replies are handled separately. */
 export async function fetchModel(url: string, init: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
@@ -80,18 +82,15 @@ export function envValue(env: Record<string, string>, key: string): string {
   return fromEnv || process.env[key]?.trim() || "";
 }
 
-/** "rumor_detector" / "report-composer" -> "RUMOR_DETECTOR" / "REPORT_COMPOSER" */
-export function agentEnvKey(agentId?: string): string {
-  return agentId ? agentId.replace(/[^a-z0-9]+/gi, "_").replace(/^_+|_+$/g, "").toUpperCase() : "";
-}
+/** ORCHESTRATE_WEIGH_PROVIDER_ORDER、STEPFUN_WEIGH_MODEL 这类变量名里的那一段。 */
+export const stepEnvKey = (step: ModelStep): string => step.toUpperCase();
 
-/** <PREFIX>_<AGENT>_MODEL, then <PREFIX>_MODEL, then the provider default. */
+/** <PREFIX>_<STEP>_MODEL, then <PREFIX>_MODEL, then the provider default. */
 export function modelFromEnv(
   env: Record<string, string>,
   prefix: string,
-  agentId: string | undefined,
+  step: ModelStep,
   fallback: string
 ): string {
-  const key = agentEnvKey(agentId);
-  return (key && envValue(env, `${prefix}_${key}_MODEL`)) || envValue(env, `${prefix}_MODEL`) || fallback;
+  return envValue(env, `${prefix}_${stepEnvKey(step)}_MODEL`) || envValue(env, `${prefix}_MODEL`) || fallback;
 }

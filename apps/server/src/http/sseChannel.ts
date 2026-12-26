@@ -13,14 +13,14 @@ const SSE_HEADERS = {
 } as const;
 
 /** 心跳：模型调用阶段可静默 ~50s，注释帧让中间代理与浏览器知道流还活着。 */
-export const SSE_KEEPALIVE_FRAME = ": keepalive\n\n";
-export const SSE_KEEPALIVE_MS = 15_000;
+const SSE_KEEPALIVE_FRAME = ": keepalive\n\n";
+const SSE_KEEPALIVE_MS = 15_000;
 
-export function openSse(res: Pick<ServerResponse, "writeHead">): void {
+function openSse(res: Pick<ServerResponse, "writeHead">): void {
   res.writeHead(200, SSE_HEADERS);
 }
 
-export function sseFrame(event: object): string {
+function sseFrame(event: object): string {
   const seq = (event as Record<string, unknown>).eventSeq;
   const id = typeof seq === "number" ? `id: ${seq}\n` : "";
   return `${id}data: ${JSON.stringify(event)}\n\n`;

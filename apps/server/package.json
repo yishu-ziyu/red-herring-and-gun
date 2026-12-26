@@ -1,7 +1,7 @@
 {
   "name": "red-herring-api",
   "version": "1.0.0",
-  "description": "Red Herring and Gun — Multi-Agent API Server",
+  "description": "红鲱鱼与枪后端：收一段话，搜索、读网页、对着原文判断",
   "type": "module",
   "overrides": {
     "proxy-addr": "^2.0.8"
@@ -15,7 +15,7 @@
     "@anthropic-ai/sdk": "^1.3.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
-    "express": "^4.21.2",
+    "express": "^4.22.3",
     "tsx": "^4.19.0",
     "typebox": "^1.3.7"
   },

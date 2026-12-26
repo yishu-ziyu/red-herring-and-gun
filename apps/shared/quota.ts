@@ -13,57 +13,20 @@ export const IP_DAILY_CHECKS = 20;
 export const GUEST_DAILY_SHARES = 20;
 export const IP_DAILY_SHARES = 100;
 
-export type CheckQuotaKind = "guest";
-
 export type CheckQuotaView = {
   remaining: number;
   total: number;
-  used: number;
-  kind: CheckQuotaKind;
-  /** false：开发环境不执行额度，界面也不挡核查 */
+  /** false：开发环境不计次数，界面也不挡核查 */
   enforced: boolean;
 };
 
-export function checksExhaustedMessage(): string {
-  return "今天的免费核查用完了。明天再来。";
-}
-
-export function checksRemainingMessage(view: CheckQuotaView): string {
-  if (!view.enforced) return "";
-  if (view.remaining <= 0) return checksExhaustedMessage();
-  return `今天还能免费查 ${view.remaining} 条`;
-}
-
-export function quotaIsExhausted(view: CheckQuotaView | null | undefined): boolean {
-  return Boolean(view?.enforced && view.remaining <= 0);
-}
-
-export function isChecksExhaustedMessage(message: string | undefined): boolean {
-  if (!message) return false;
-  return message === checksExhaustedMessage();
-}
-
-export function parseCheckQuota(data: unknown): CheckQuotaView | null {
-  if (!data || typeof data !== "object") return null;
-  const row = data as Record<string, unknown>;
-  const kind = row.kind === "guest" ? "guest" : null;
-  const remaining = asNonNegInt(row.remaining);
-  const total = asNonNegInt(row.total);
-  const used = asNonNegInt(row.used);
-  if (!kind || remaining === null || total === null || used === null) return null;
-  return { remaining, total, used, kind, enforced: row.enforced !== false };
-}
+const dayFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 export function shanghaiDayKey(now = Date.now()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(now));
-}
-
-function asNonNegInt(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
-  return Math.floor(value);
+  return dayFormatter.format(now);
 }

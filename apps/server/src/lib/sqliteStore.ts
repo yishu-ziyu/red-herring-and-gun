@@ -3,6 +3,10 @@
  *
  * 单机单进程部署不引入 Redis / 消息队列：一个本地库文件，驱动藏在 repository 接口后面。
  * 用 Node 22 自带的 `node:sqlite`，不装第三方依赖；调查与分享要求持久化可用，否则拒绝启动。
+ *
+ * 现在读写的表：runs（一次核查）、run_inputs（用户贴的）、run_results（查完的快照）、run_events（发给页面的进度）、
+ * run_materials（读到的网页、模型的原始回答，只留底）、shares（分享）、runtime_owner（防止开两个进程）。
+ * cases、conversations、run_activities、run_attempts 是旧版的，建表语句留着只为老库能接着用。
  */
 import type { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
@@ -61,6 +65,9 @@ export function openDatabase(): DatabaseSync | null {
   instance = db;
   return db;
 }
+
+/** 查询和索引共用表达式，坏掉的旧输入不参与复用，也不阻止建索引。 */
+export const REUSE_CLAIM_SQL = `CASE WHEN json_valid(payload) THEN json_extract(payload, '$.claim') END`;
 
 /** 表结构与迁移版本；只增不改，改结构先加一条新迁移。 */
 function migrate(db: DatabaseSync): void {
@@ -247,5 +254,9 @@ function migrate(db: DatabaseSync): void {
     }
   }
 
+  if (current < 7) {
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_inputs_claim ON run_inputs(${REUSE_CLAIM_SQL}, runId)`);
+    db.prepare("INSERT OR IGNORE INTO schema_version (version, appliedAt) VALUES (7, ?)").run(new Date().toISOString());
+  }
 }
 

@@ -15,18 +15,10 @@
     "e2e": "node scripts/e2e/golden-path.mjs"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
-    "@radix-ui/react-use-controllable-state": "^1.3.0",
-    "@streamdown/cjk": "^1.0.4",
-    "class-variance-authority": "^0.7.1",
-    "cn": "^0.5.0",
-    "embla-carousel-react": "^8.6.0",
+    "@radix-ui/react-collapsible": "1.2.7",
     "lucide-react": "^1.61.0",
-    "motion": "^14.6.0",
-    "radix-ui": "^1.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "streamdown": "^2.7.1",
     "typebox": "^1.4.3"
   },
   "devDependencies": {
@@ -35,12 +27,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "ai": "^7.0.152",
     "playwright": "^1.58.2",
-    "shadcn": "^4.22.1",
     "tailwindcss": "^4.3.3",
-    "tw-animate-css": "^1.4.0",
     "typescript": "~6.0.3",
-    "vite": "^8.3.4"
+    "vite": "^8.3.8"
   }
 }

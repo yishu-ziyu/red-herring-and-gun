@@ -1,14 +1,14 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from "vite";
+import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 
 /**
- * Vite is the frontend only. Local /api (and /health, /s/:shareId) go to Express.
- * Start both with `npm run dev` (see scripts/dev.mjs).
+ * Vite is the frontend only; /api goes to Express. Start both with `npm run dev` (see scripts/dev.mjs).
+ * Share pages: `vite preview` asks Express for them like nginx does, because it adds the title and summary
+ * that chat apps show; the dev server just serves the app.
  */
-function apiProxy(mode: string): Record<string, ProxyOptions> {
+function apiProxy(mode: string): ProxyOptions {
   const env = loadEnv(mode, process.cwd(), "");
   const target = (env.API_ORIGIN || process.env.API_ORIGIN || "http://127.0.0.1:3000").replace(/\/$/, "");
   const proxy: ProxyOptions = {
@@ -26,57 +26,20 @@ function apiProxy(mode: string): Record<string, ProxyOptions> {
       });
     },
   };
-  return {
-    "/api": proxy,
-    "/health": proxy,
-    "/s/": proxy,
-  };
+  return proxy;
 }
 
-/**
- * Dev only: serves saved runs from dev-fixtures/ at /__fixtures/<name>.json for replay (`?part=…&run=<name>`).
- * `apply: "serve"` keeps the plugin, and the fixture files, out of `vite build`.
- */
-function devFixtures(): Plugin {
-  const dir = path.resolve(import.meta.dirname, "dev-fixtures");
+export default defineConfig(({ mode }) => {
+  const proxy = apiProxy(mode);
   return {
-    name: "rhg-dev-fixtures",
-    apply: "serve",
-    configureServer(server) {
-      server.middlewares.use("/__fixtures/", (req, res) => {
-        const name = (req.url ?? "").replace(/^\//, "").split("?")[0] ?? "";
-        if (!/^[\w-]+\.json$/.test(name)) {
-          res.statusCode = 404;
-          res.end();
-          return;
-        }
-        readFile(path.join(dir, name))
-          .then((body) => {
-            res.setHeader("Content-Type", "application/json; charset=utf-8");
-            res.end(body);
-          })
-          .catch(() => {
-            res.statusCode = 404;
-            res.end();
-          });
-      });
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: {
+        "@": path.resolve(import.meta.dirname, "src"),
+        "@shared": path.resolve(import.meta.dirname, "shared"),
+      },
     },
+    server: { proxy: { "/api": proxy } },
+    preview: { proxy: { "/api": { ...proxy }, "/s/": { ...proxy } } },
   };
-}
-
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), tailwindcss(), devFixtures()],
-  resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "src"),
-      "@shared": path.resolve(import.meta.dirname, "shared"),
-    },
-  },
-  server: {
-    proxy: apiProxy(mode),
-  },
-  preview: {
-    allowedHosts: ["gun.yishuziyu.cn", "localhost", "127.0.0.1"],
-    proxy: apiProxy(mode),
-  },
-}));
+});

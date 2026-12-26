@@ -1,0 +1,54 @@
+.report .report-answer {
+  font-size: clamp(1.375rem, 1rem + 1.55vw, 1.9375rem);
+  line-height: 1.45;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+  letter-spacing: -0.02em;
+}
+
+.report .report-ref,
+.report .report-index {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  padding-inline: 0.25rem;
+  border: 1px solid var(--color-line);
+  border-radius: 50%;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.report .report-ref {
+  margin-inline: 0.2rem;
+  vertical-align: middle;
+}
+
+.report .report-point:target {
+  border-color: var(--color-brand);
+}
+
+.report .report-ref:focus-visible,
+.report .report-point:target .report-index {
+  border-color: var(--color-brand);
+  background: var(--color-brand);
+  color: var(--color-white);
+}
+
+.report .report-actions button {
+  padding-inline: 0.875rem;
+  border-radius: 999px;
+  background: transparent;
+  font-size: var(--text-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .report .report-ref:hover,
+  .report .report-actions button:enabled:hover {
+    border-color: var(--color-edge);
+    color: var(--color-brand);
+  }
+}

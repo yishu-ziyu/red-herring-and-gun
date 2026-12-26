@@ -5,7 +5,7 @@ import { isQuotaReply } from "../models/provider.js";
 
 type Env = Record<string, string>;
 
-export type SearchProviderId =
+type SearchProviderId =
   | "360_search"
   | "any_search"
   | "metaso_search"
@@ -14,27 +14,20 @@ export type SearchProviderId =
   | "minimax_search"
   | "stepfun_search";
 
-/** The one source shape every provider adapter produces. */
+/** 各家搜索返回的都整理成这样。不带摘要：核查只看打开的正文。哪些网站排前面，在 check/gather.ts。 */
 export type SearchSource = {
   title: string;
   url: string;
-  snippet: string;
-  credibility: string;
   publishedAt?: string;
   publisher?: string;
+  foundBy?: string;
 };
 
-export type ProviderResult = {
-  sources: SearchSource[];
-  /** Only for providers that return their own synthesized answer. */
-  answer?: string;
-};
-
-export interface SearchProvider {
+interface SearchProvider {
   id: SearchProviderId;
   label: string;
   configured(env: Env): boolean;
-  search(query: string, ctx: { env: Env; signal: AbortSignal }): Promise<ProviderResult>;
+  search(query: string, ctx: { env: Env; signal: AbortSignal }): Promise<SearchSource[]>;
 }
 
 function setting(env: Env, key: string, fallback = ""): string {
@@ -46,7 +39,7 @@ const searchQuotaExhaustedUntil = new Map<string, number>();
 
 /** Some search APIs report an exhausted plan as HTTP 432. */
 function isHardSearchQuotaError(message: string): boolean {
-  return isQuotaReply(message) || /HTTP 432\b/i.test(message);
+  return isQuotaReply(message) || /HTTP 432\b|quota (?:is )?exhausted/i.test(message);
 }
 
 async function timedFetch(url: string | URL, init: RequestInit, env: Env, label: string) {
@@ -71,6 +64,10 @@ async function timedFetch(url: string | URL, init: RequestInit, env: Env, label:
 async function fetchJson(label: string, url: string | URL, init: RequestInit, env: Env, signal: AbortSignal) {
   const response = await timedFetch(url, { ...init, signal }, env, label);
   const data: any = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (response.ok && (!data || typeof data !== "object" || Array.isArray(data))) {
+    throw new Error(`${label} 未返回有效的 JSON 对象`);
+  }
   return { response, data };
 }
 
@@ -91,35 +88,8 @@ function httpFailMessage(name: string, response: Response, data: unknown): strin
   return `${name} 调用失败：HTTP ${response.status}${detail ? ` ${detail}` : ""}`;
 }
 
-/** 域名启发式：粗标可信度。不是权威鉴定，只减少「按排名瞎标高」的误导。 */
-function estimateSourceCredibility(url: string): string {
-  if (!url) return "未知";
-  try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    if (
-      host.endsWith(".gov.cn") ||
-      host.endsWith(".edu.cn") ||
-      /\.(gov|edu)$/.test(host) ||
-      host.endsWith(".gov") ||
-      host.endsWith(".edu") ||
-      /(who\.int|nih\.gov|cdc\.gov|fda\.gov|nature\.com|science\.org|thelancet\.com|bmj\.com|cas\.cn|chinacdc\.cn|xinhuanet\.com|people\.com\.cn|cctv\.com)$/.test(host) ||
-      host.includes("wikipedia.org")
-    ) {
-      return "高";
-    }
-    if (
-      /(weixin\.qq\.com|zhihu\.com|baidu\.com|toutiao\.com|xiaohongshu\.com|douyin\.com|weibo\.com|bilibili\.com|sohu\.com|netease\.com|qq\.com)$/.test(host) ||
-      host.includes("mp.weixin")
-    ) {
-      return "低";
-    }
-  } catch {
-    return "未知";
-  }
-  return "中";
-}
-
-function mapProviderSources(items: any[]): SearchSource[] {
+function mapProviderSources(items: unknown): SearchSource[] {
+  if (!Array.isArray(items)) throw new Error("搜索响应缺少结果列表");
   const out: SearchSource[] = [];
   for (let index = 0; index < items.length && out.length < 8; index += 1) {
     const source = items[index];
@@ -133,18 +103,6 @@ function mapProviderSources(items: any[]): SearchSource[] {
       // 没标题时不用搜索服务名充当标题：标题会进核查模型输入和来源列表。
       title: String(source?.title || source?.name || source?.site_name || `未命名网页 ${out.length + 1}`).slice(0, 200),
       url,
-      // 关系核验需要看到转折后的限制条件（「虽然……但……」），摘要给足 900 字。
-      snippet: String(
-        source?.summary_ai ||
-          source?.summary ||
-          source?.snippet ||
-          source?.content ||
-          source?.text ||
-          source?.description ||
-          source?.desc ||
-          ""
-      ).slice(0, 900),
-      credibility: estimateSourceCredibility(url),
     };
     if (publishedAt) row.publishedAt = publishedAt;
     if (publisher) row.publisher = publisher;
@@ -195,13 +153,20 @@ function minimaxCodingPlanSearchUrl(env: Env): string {
   return "https://api.minimaxi.com/v1/coding_plan/search";
 }
 
-function stepPlanMcpSearchUrl(env: Env): string {
-  const raw = (env.STEPFUN_BASE_URL || "https://api.stepfun.com/step_plan").replace(/\/+$/, "");
-  if (raw.includes("/step_plan")) {
-    const base = raw.replace(/\/v1$/, "");
-    return `${base}/v1/mcp/web_search/mcp`;
+// 本地模型网关只提供推理，不能把它的凭据转给搜索服务。
+function searchKey(env: Env, vendor: "MINIMAX" | "STEPFUN"): string {
+  const dedicated = setting(env, vendor + "_SEARCH_API_KEY").trim();
+  if (dedicated) return dedicated;
+  const base = setting(env, vendor + "_BASE_URL") || (vendor === "MINIMAX" ? setting(env, "MINIMAX_API_HOST") : "");
+  if (base) {
+    try {
+      const host = new URL(base).origin;
+      const allowed = vendor === "STEPFUN" ? ["https://api.stepfun.com"]
+        : ["https://api.minimaxi.com", "https://api.minimax.io", "https://api.minimax.cn"];
+      if (!allowed.includes(host)) return "";
+    } catch { return ""; }
   }
-  return "https://api.stepfun.com/step_plan/v1/mcp/web_search/mcp";
+  return setting(env, vendor + "_API_KEY").trim();
 }
 
 function throwIfMiniMaxSearchFailed(data: unknown): void {
@@ -215,7 +180,7 @@ function throwIfMiniMaxSearchFailed(data: unknown): void {
 }
 
 function mcpSearchRows(data: unknown): unknown[] {
-  if (!data || typeof data !== "object") return [];
+  if (!data || typeof data !== "object") throw new Error("阶跃 Step Plan 未返回有效 JSON");
   const rec = data as Record<string, unknown>;
   if (rec.error && typeof rec.error === "object") {
     const message = String((rec.error as { message?: unknown }).message ?? "MCP error");
@@ -237,7 +202,8 @@ function mcpSearchRows(data: unknown): unknown[] {
     if (Array.isArray(rows)) return rows;
   }
   const content = result.content;
-  if (!Array.isArray(content)) return [];
+  if (!Array.isArray(content)) throw new Error("阶跃 Step Plan 缺少搜索内容");
+  if (!content.length) return [];
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const text = "text" in block ? String((block as { text: unknown }).text ?? "") : "";
@@ -249,11 +215,11 @@ function mcpSearchRows(data: unknown): unknown[] {
       // 非 JSON 文本块
     }
   }
-  return [];
+  throw new Error("阶跃 Step Plan 缺少有效的搜索结果列表");
 }
 
 function parseAnySearchMarkdownResults(text: string) {
-  const sections = text.split(/\n###\s+\d+\.\s+/).slice(1);
+  const sections = `\n${text}`.split(/\n###\s+\d+\.\s+/).slice(1);
   return sections.map((section) => {
     const lines = section.split("\n").map((line) => line.trim()).filter(Boolean);
     const title = lines[0] ?? "";
@@ -261,14 +227,8 @@ function parseAnySearchMarkdownResults(text: string) {
     const url = urlLine?.replace("- **URL**:", "").trim() ?? "";
     const dateLine = lines.find((line) => /^date:/i.test(line));
     const publishedAt = dateLine?.replace(/^date:/i, "").trim() ?? "";
-    const snippet = lines
-      .filter((line) => !line.startsWith("- **URL**:") && !/^date:/i.test(line))
-      .slice(1)
-      .join(" ")
-      .replace(/^-\s*/, "")
-      .trim();
-    return { title, url, snippet, publishedAt };
-  }).filter((item) => item.title || item.url || item.snippet);
+    return { title, url, publishedAt };
+  }).filter((item) => item.url);
 }
 
 const provider360: SearchProvider = {
@@ -306,9 +266,8 @@ const provider360: SearchProvider = {
       data?.data?.results ||
       data?.data?.list ||
       data?.result ||
-      data?.data ||
-      [];
-    return { sources: mapProviderSources(Array.isArray(rawItems) ? rawItems : []) };
+      data?.data;
+    return mapProviderSources(rawItems);
   },
 };
 
@@ -345,12 +304,16 @@ const providerAnySearch: SearchProvider = {
     if (data?.error) {
       throw new Error(`AnySearch 调用失败：${data.error?.message || JSON.stringify(data.error)}`);
     }
+    if (!Array.isArray(data?.result?.content)) throw new Error("AnySearch 缺少搜索内容");
     const text = String(
       data?.result?.content?.find?.((item: any) => item?.type === "text")?.text ||
       data?.result?.content?.[0]?.text ||
       ""
     );
-    return { sources: mapProviderSources(parseAnySearchMarkdownResults(text)) };
+    if (data.result.isError === true) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
+    // 限流和额度用完时，它照样回 200，只在正文里写一句话；不当成“没有结果”。
+    if (!text.includes("### 1.") && /rate.?limit|quota|api key/i.test(text)) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
+    return mapProviderSources(parseAnySearchMarkdownResults(text));
   },
 };
 
@@ -370,7 +333,7 @@ const providerMetaso: SearchProvider = {
         q: query,
         scope: setting(env, "METASO_SEARCH_SCOPE", "webpage"),
         size: Number(setting(env, "METASO_SEARCH_SIZE", "10")),
-        includeSummary: true,
+        includeSummary: false,
         includeRawContent: false,
         conciseSnippet: true,
       }),
@@ -389,12 +352,8 @@ const providerMetaso: SearchProvider = {
       data?.data?.items ||
       data?.data?.list ||
       data?.data?.webpages ||
-      data?.webpages ||
-      [];
-    return {
-      sources: mapProviderSources(Array.isArray(rawItems) ? rawItems : []),
-      answer: String(data?.answer || data?.summary || data?.data?.answer || data?.data?.summary || ""),
-    };
+      data?.webpages;
+    return mapProviderSources(rawItems);
   },
 };
 
@@ -413,20 +372,15 @@ const providerTavily: SearchProvider = {
         query,
         search_depth: setting(env, "TAVILY_SEARCH_DEPTH", "basic"),
         max_results: Number(setting(env, "TAVILY_MAX_RESULTS", "6")),
-        include_answer: true,
         include_raw_content: false,
-        include_favicon: true,
-        include_usage: true,
+        include_favicon: false,
+        include_usage: false,
       }),
     }, env, signal);
     if (!response.ok) {
       throw new Error(`Tavily Search 调用失败：${data?.error || data?.message || response.statusText}`);
     }
-    const items = (Array.isArray(data?.results) ? data.results : []).map((s: any) => ({
-      ...s,
-      snippet: s?.content || s?.raw_content || s?.snippet,
-    }));
-    return { sources: mapProviderSources(items), answer: String(data?.answer || "") };
+    return mapProviderSources(data?.results);
   },
 };
 
@@ -445,58 +399,44 @@ const providerExa: SearchProvider = {
         query,
         type: setting(env, "EXA_SEARCH_TYPE", "auto"),
         numResults: Number(setting(env, "EXA_MAX_RESULTS", "6")),
-        // highlights 作主摘要（省 token）；text 短截断作兜底
-        contents: {
-          highlights: true,
-          text: { maxCharacters: 800 },
-        },
       }),
     }, env, signal);
     if (!response.ok) {
       throw new Error(`Exa Search 调用失败：${data?.error?.message || data?.error || data?.message || response.statusText}`);
     }
-    const items = (Array.isArray(data?.results) ? data.results : []).map((s: any) => ({
-      ...s,
-      snippet:
-        (Array.isArray(s?.highlights) ? s.highlights.filter(Boolean).join(" ") : "") ||
-        s?.summary ||
-        s?.text ||
-        "",
-    }));
-    return { sources: mapProviderSources(items), answer: String(data?.context || "") };
+    return mapProviderSources(data?.results);
   },
 };
 
 const providerMiniMax: SearchProvider = {
   id: "minimax_search",
   label: "MiniMax Token Plan",
-  configured: (env) => Boolean(setting(env, "MINIMAX_API_KEY")),
+  configured: (env) => Boolean(searchKey(env, "MINIMAX")),
   async search(query, { env, signal }) {
     const { response, data } = await fetchJson("MiniMax", minimaxCodingPlanSearchUrl(env), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${setting(env, "MINIMAX_API_KEY")}`,
+        Authorization: `Bearer ${searchKey(env, "MINIMAX")}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ q: query }),
     }, env, signal);
     if (!response.ok) throw new Error(httpFailMessage("MiniMax", response, data));
     throwIfMiniMaxSearchFailed(data);
-    const organic = Array.isArray(data?.organic) ? data.organic : [];
-    return { sources: mapProviderSources(organic) };
+    return mapProviderSources(data?.organic);
   },
 };
 
 const providerStepFun: SearchProvider = {
   id: "stepfun_search",
   label: "阶跃 Step Plan",
-  configured: (env) => Boolean(setting(env, "STEPFUN_API_KEY")),
+  configured: (env) => Boolean(searchKey(env, "STEPFUN")),
   async search(query, { env, signal }) {
-    const response = await timedFetch(stepPlanMcpSearchUrl(env), {
+    const response = await timedFetch("https://api.stepfun.com/step_plan/v1/mcp/web_search/mcp", {
       method: "POST",
       signal,
       headers: {
-        Authorization: `Bearer ${setting(env, "STEPFUN_API_KEY")}`,
+        Authorization: `Bearer ${searchKey(env, "STEPFUN")}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
       },
@@ -512,11 +452,11 @@ const providerStepFun: SearchProvider = {
     }, env, "阶跃 Step Plan");
     const data = parseJsonOrSse(await response.text().catch(() => ""));
     if (!response.ok) throw new Error(httpFailMessage("阶跃 Step Plan", response, data));
-    return { sources: mapProviderSources(mcpSearchRows(data)) };
+    return mapProviderSources(mcpSearchRows(data));
   },
 };
 
-export const SEARCH_PROVIDERS: readonly SearchProvider[] = [
+const SEARCH_PROVIDERS: readonly SearchProvider[] = [
   provider360,
   providerAnySearch,
   providerMetaso,
@@ -527,7 +467,8 @@ export const SEARCH_PROVIDERS: readonly SearchProvider[] = [
 ];
 
 export function configuredProviders(env: Env): SearchProvider[] {
-  return SEARCH_PROVIDERS.filter((provider) => provider.configured(env));
+  if (env.SEARCH_MODE === "public") return [];
+  return SEARCH_PROVIDERS.filter((provider) => provider.configured(env) && (searchQuotaExhaustedUntil.get(provider.id) ?? 0) <= Date.now());
 }
 
 /** One provider call under the per-call budget; a hard quota failure parks the provider for 10 minutes. */
@@ -535,7 +476,7 @@ export async function callProvider(
   provider: SearchProvider,
   query: string,
   ctx: ExecutionBudget & { env: Env },
-): Promise<ProviderResult> {
+): Promise<SearchSource[]> {
   ctx.signal?.throwIfAborted();
   const until = searchQuotaExhaustedUntil.get(provider.id);
   if (typeof until === "number" && until > Date.now()) {
@@ -551,7 +492,9 @@ export async function callProvider(
   } catch (reason) {
     ctx.signal?.throwIfAborted();
     const message = reason instanceof Error ? reason.message : String(reason);
-    if (isHardSearchQuotaError(message)) searchQuotaExhaustedUntil.set(provider.id, Date.now() + SEARCH_QUOTA_SKIP_MS);
+    if (isHardSearchQuotaError(message) || /HTTP 401\b|incorrect api key|invalid api key/i.test(message)) {
+      searchQuotaExhaustedUntil.set(provider.id, Date.now() + SEARCH_QUOTA_SKIP_MS);
+    }
     throw reason;
   }
 }

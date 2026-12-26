@@ -1,5 +1,5 @@
 import { getTimeoutMs } from "../executionBudget.js";
-import { callAnthropicMessages } from "./anthropicClient.js";
+import { callMessages } from "./messagesProtocol.js";
 import {
   emptyReplyError,
   envValue,
@@ -24,16 +24,6 @@ function maxTokensFor(env: Record<string, string>, model: string, requested: num
 function reasoningEffort(env: Record<string, string>): ReasoningEffort {
   const raw = envValue(env, "STEPFUN_REASONING_EFFORT").toLowerCase();
   return raw === "low" || raw === "medium" ? raw : "high";
-}
-
-/**
- * The Token Plan base URL (.../step_plan) serves OpenAI chat at /v1/chat/completions,
- * not at /chat/completions (404); the plain base URL (.../v1) already carries /v1.
- */
-function chatCompletionsUrl(baseUrl: string): string {
-  const base = baseUrl.replace(/\/+$/, "");
-  if (base.includes("/step_plan")) return `${base.replace(/\/v1$/, "")}/v1/chat/completions`;
-  return `${base}/chat/completions`;
 }
 
 function chatText(data: any): string {
@@ -80,7 +70,7 @@ async function callChat(
     body.temperature = withImages ? 0.1 : 0.3;
     if (!withImages) body.reasoning_effort = reasoningEffort(env);
   }
-  const response = await fetchModel(chatCompletionsUrl(baseUrl), {
+  const response = await fetchModel(`${baseUrl}/chat/completions`, {
     method: "POST",
     signal,
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
@@ -92,8 +82,7 @@ async function callChat(
   }
   const text = chatText(data);
   if (!text) throw emptyReplyError("StepFun", `（${describeEmptyChat(data)}）。`);
-  const reasoning = typeof data?.choices?.[0]?.message?.reasoning === "string" ? data.choices[0].message.reasoning.trim() : "";
-  return { text, reasoning: reasoning || undefined };
+  return { text };
 }
 
 export const stepfun: ModelProvider = {
@@ -101,20 +90,22 @@ export const stepfun: ModelProvider = {
   vision: true,
   apiKeyEnv: "STEPFUN_API_KEY",
   configured: (env) => Boolean(envValue(env, "STEPFUN_API_KEY")),
-  modelFor: (env, agentId, withImages) =>
-    modelFromEnv(env, "STEPFUN", withImages ? "vision" : agentId, withImages ? "step-3.7-flash" : "step-2-mini"),
+  modelFor: (env, step, withImages) =>
+    modelFromEnv(env, "STEPFUN", withImages ? "vision" : step, withImages ? "step-3.7-flash" : "step-2-mini"),
   timeoutMs: (env, model) =>
     isReasoningModel(model) ? getTimeoutMs(env, "STEPFUN_3_7_PROVIDER_TIMEOUT_MS", 135000) : undefined,
   skipAfterTimeouts: () => 2,
   async call(request) {
     const { env, model, system, user, images, maxTokens, signal } = request;
     const apiKey = envValue(env, "STEPFUN_API_KEY");
-    const baseUrl = (envValue(env, "STEPFUN_BASE_URL") || "https://api.stepfun.com/v1").replace(/\/$/, "");
-    const reply = !images?.length && baseUrl.includes("/step_plan")
+    const base = (envValue(env, "STEPFUN_BASE_URL") || "https://api.stepfun.com/v1").replace(/\/+$/, "");
+    const plan = /\/step_plan(?:\/v1)?$/.test(base);
+    const baseUrl = base.endsWith("/step_plan") ? `${base}/v1` : base;
+    const reply = !images?.length && plan
       // Token Plan text calls speak the Anthropic protocol: Bearer auth, no response_format.
-      ? await callAnthropicMessages({
+      ? await callMessages({
           label: "StepFun",
-          url: `${baseUrl}/v1/messages`,
+          url: `${baseUrl}/messages`,
           headers: { Authorization: `Bearer ${apiKey}` },
           model,
           system,
