@@ -16,7 +16,9 @@ export function currentSource(page: Evidence["page"], today: string) {
 
 const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|管制|停运|暂停.{0,14}运营|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
 const occasions = /元旦|春节|除夕|清明|劳动节|五一|端午|中秋|国庆|假期|暑运|春运|寒假|暑假|演出|赛事|节假日|活动|限行|班次|排班|票价|开放时间|holiday|schedule/i;
-const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|开放时间|开馆|闭馆|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
+// “临时居民身份证”“价格法”可能是长期条文的对象。只把临时执行、预告或会变的具体数值视为反证。
+const temporary = /试点(?:期间|阶段|政策|范围|工作|地区|城市|项目)|开展.{0,12}试点|试行期间|暂行至|临时(?:性|交通|实施|实行|采取|执行)?(?:管制|措施|调整|安排|限行|停运|关闭|通知|政策|办法|规定|开放|停业|取消|改为)|限时(?:开放|优惠|免费|实施|活动)|本次(?:活动|调整|公告|实施)|截至.{0,10}止|仅限.{0,8}期间|征求意见|草案|拟于|有望|预计|pilot program|temporary (?:measure|policy|closure|restriction|change)|expires? on/i;
+const changing = /调价|现任|(?:名额|价格|票价|费率|班次|时刻表|营业时间|开放时间|开馆|闭馆)[^。；]{0,20}(?:\d|[一二三四五六七八九十]+[元点时人]|为|调整|暂停|变更)|\d{1,2}[:时点][^。；]{0,12}(?:开馆|闭馆|开放|营业)/;
 
 export function scopedPoint(point: Point) {
   const text = point.quote + " " + point.claim;
@@ -72,8 +74,14 @@ export function periodOf(point: Point, item: Evidence, today: string) {
   if (!year) return { historic: false, gap: "" };
   // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
   const years = new Set(asked.match(/(?:19|20)\d{2}(?=年)/g));
-  const corrects = item.stance === "refutes" || (point.kind === "question" && years.size > 1);
-  if (corrects && !occasions.test(asked) && /(?:19|20)\d{2}年/.test(item.quote)) return { historic: year < currentYear && !askingNow.test(asked), gap: "" };
+  const choice = point.kind === "question" && years.size > 1 && /还是|抑或|哪(?:一)?年|或是|\bor\b/i.test(asked);
+  const milestone = /首次|第一次|正式(?:实施|施行|生效|颁布|发布|启用)|开始(?:实施|施行|执行)|(?:年|月|日)起(?:实施|施行|执行)|出台|颁布|生效|成立|创立|建成|开通|首发|首飞|诞生/;
+  const corrects = choice || (item.stance === "refutes" && milestone.test(asked));
+  // 单次事件的日期可被纠正。两份不同年份的临时安排并不互相否定。
+  if (corrects && !occasions.test(asked) && !askingNow.test(asked)) {
+    const cited = item.quote.match(/(?:19|20)\d{2}(?=年|[./-]\d)/);
+    if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "" };
+  }
   const dated = namesYear(item.quote, year, item.page.date) || sameDayNotice(point, item, today)?.year === year;
   return {
     historic: dated && year < currentYear && !askingNow.test(asked),
@@ -103,7 +111,9 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
     const name = region.replace(/(?:自治区|特别行政区|[省市县])$/u, "");
     const universal = allRegions(point.quote) || (allRegions(point.claim) && allRegions(original));
     // 地方条文不能证明全国都如此，但明确标出地区的原句可以反驳“全国无一例外”。
-    const exception = item.stance === "refutes" && counter && counter.length >= 2 && quote.includes(counter)
+    // 提问的引文一律标作“支持答案”。只允许用明确写出例外的否定回答反驳全称问题。
+    const negative = point.kind === "question" && /并非|并不|不全|不是所有|并无统一|有例外|存在例外|并没有全国|并未全部|^不是[，。]/.test(fact);
+    const exception = (item.stance === "refutes" || negative) && counter && counter.length >= 2 && quote.includes(counter)
       && quote.includes(name) && fact.includes(name);
     const matches = asked.includes(name) && (original.includes(name) || point.quote.includes(name));
     if (name.length < 2 || !(universal ? exception : matches)) {
@@ -116,7 +126,7 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
   if (period.historic) return "";
-  if (!scope.lasting || shortLived.test(quote) || (!page.date && !/(?:19|20)\d{2}年(?:.{0,24}(?:施行|实施|生效|执行)|(?:\d{1,2}月)?(?:\d{1,2}日)?起)/.test(quote))) {
+  if (!scope.lasting || temporary.test(quote) || changing.test(quote) || (!page.date && !/(?:19|20)\d{2}年(?:.{0,24}(?:施行|实施|生效|执行)|(?:\d{1,2}月)?(?:\d{1,2}日)?起)/.test(quote))) {
     return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
   }
   return "";
