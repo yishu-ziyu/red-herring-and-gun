@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
-import { openDatabase } from "./sqliteStore.js";
+import { openDatabase, REUSE_CLAIM_SQL } from "./sqliteStore.js";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
 import { isOver, type RunStatus } from "../../../shared/run.js";
 
@@ -208,17 +208,15 @@ function createRunStore(db: DatabaseSync) {
       const row = db.prepare(`SELECT ${RESULT_COLUMNS} FROM run_results WHERE runId = ? ORDER BY revision DESC LIMIT 1`).get(runId) as ResultRow | undefined;
       return row ? toResult(row) : null;
     },
-    listReuseCandidates(sinceMs: number, limit = 500): Array<{ runId: string; message: string }> {
-      return db.prepare(`SELECT r.runId AS runId, json_extract(i.payload, '$.claim') AS message
-        FROM runs r JOIN run_inputs i ON i.runId = r.runId
-        WHERE r.status = 'completed' AND r.kind IN ('initial', 'recheck')
+    *listReuseCandidates(message: string, sinceMs: number): Iterable<string> {
+      const rows = db.prepare(`SELECT r.runId FROM run_inputs i JOIN runs r ON r.runId = i.runId
+        WHERE ${REUSE_CLAIM_SQL} = ? AND r.status = 'completed' AND r.kind IN ('initial', 'recheck')
           AND COALESCE(json_array_length(i.payload, '$.intake.images'), 0) = 0
           AND COALESCE(json_array_length(i.payload, '$.intake.links'), 0) = 0
-          AND json_type(r.snapshot, '$.reusedFrom') IS NULL
+          AND CASE WHEN json_valid(r.snapshot) THEN json_type(r.snapshot, '$.reusedFrom') IS NULL END
           AND EXISTS (SELECT 1 FROM run_results rr WHERE rr.runId = r.runId AND rr.kind = 'final' AND rr.createdAt >= ?)
-        ORDER BY r.updatedAt DESC, r.runId DESC LIMIT ?`)
-        .all(sinceMs, limit)
-        .filter((row): row is { runId: string; message: string } => typeof row.message === "string");
+        ORDER BY r.updatedAt DESC, r.runId DESC`).iterate(message, sinceMs);
+      for (const row of rows) yield row.runId as string;
     },
     listByOwner(ownerHash: string, limit = 50): RunRecord[] {
       const boundedLimit = Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 50;
