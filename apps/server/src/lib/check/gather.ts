@@ -31,7 +31,7 @@ const UNREADABLE = /(youtube\.com|bilibili\.com\/video|douyin\.com|facebook\.com
 
 const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^(www|m|wap)\./, ""); } catch { return ""; } };
 
-function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = []): Hit[] {
+function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], entities: readonly string[] = []): Hit[] {
   const constraints = new Set(focus.join(" ").match(/\d+(?:\.\d+)?(?:周岁|岁|元|年|月|日|毫克|克|%)/g) ?? []);
   const byUrl = new Map<string, Hit>();
   for (const list of lists) {
@@ -47,12 +47,14 @@ function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = []):
       byUrl.set(url, { ...source, url, score: points + weight + Math.min(overlap, 2) * 0.12 + (OFFICIAL.test(host) ? 0.15 : 0) + (CHECKS_FACTS.test(host) ? 0.15 : 0) });
     });
   }
+  const exact = new Set(entities.map(name => name.toLowerCase()));
   const perSite = new Map<string, number>();
   return [...byUrl.values()].sort((a, b) => b.score - a.score).filter((hit) => {
     const host = hostOf(hit.url);
     const n = perSite.get(host) ?? 0;
+    if (n >= MAX_PER_SITE && (n >= MAX_PER_SITE + exact.size || !exact.has(hit.title.toLowerCase()))) return false;
     perSite.set(host, n + 1);
-    return n < MAX_PER_SITE;
+    return true;
   });
 }
 
@@ -162,7 +164,7 @@ export async function gather(
     const signal = ctx.signal ?? new AbortController().signal;
     const extra = await publicSearch(plan, signal);
     if (!extra.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
-    const fallback = rank(extra, have, focus);
+    const fallback = rank(extra, have, focus, plan.entities);
     if (targets.length && !fallback.length) throw new SearchUnavailableError(["原始网页均无法读取，补查未取得新来源"]);
     targets = fallback;
   }

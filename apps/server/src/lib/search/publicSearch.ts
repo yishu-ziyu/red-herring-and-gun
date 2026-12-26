@@ -8,18 +8,19 @@ type Topics = {
   subject: string;
 };
 
-declare const ready: unique symbol;
-export type PublicPlan = Readonly<Topics> & { readonly [ready]: true };
+const ready = Symbol("validated public topics");
+export type PublicPlan = Readonly<Topics> & { readonly entities: readonly string[]; readonly [ready]: true };
 
 /** 入口与实际发往目录的词使用同一套清洗，避免有计划却发不出任何请求。 */
-export function publicPlan(raw: Partial<Topics>, queries: string[]): PublicPlan | undefined {
+export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[] }, queries: string[]): PublicPlan | undefined {
   const field = raw.field ?? "general";
   const candidates = queries.map(topic).filter(Boolean);
   const zh = topic(raw.zh) || candidates.find(q => /\p{Script=Han}/u.test(q)) || "";
   const subject = topic(raw.subject);
   const en = topic(raw.en) || candidates.find(q => /^[a-z][a-z0-9 -]*$/i.test(q)) || subject;
   if (!zh && !en) return undefined;
-  return { field, zh, en, subject } as PublicPlan;
+  const entities = [...new Set((raw.entities ?? []).map(topic).filter(q => q && q !== zh && q !== en))].slice(0, 3);
+  return { field, zh, en, subject, entities, [ready]: true };
 }
 
 type Link = SearchSource;
@@ -115,6 +116,10 @@ export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promi
     jobs.push(["中文百科", encyclopedia("zh", zh, signal)]);
   }
   if (en) jobs.push(["英文百科", encyclopedia("en", en, signal)]);
+  for (const name of plan.entities) {
+    const zhName = /\p{Script=Han}/u.test(name);
+    jobs.push([zhName ? "中文百科" : "英文百科", encyclopedia(zhName ? "zh" : "en", name, signal).then(rows => rows.slice(0, 1))]);
+  }
   const settled = await Promise.allSettled(jobs.map(([, task]) => task));
   signal.throwIfAborted();
   return settled.flatMap((result, i) => {

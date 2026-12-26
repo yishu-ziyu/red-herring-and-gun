@@ -29,6 +29,7 @@ const schema = {
     zh: { type: "string" },
     en: { type: "string" },
     subject: { type: "string" },
+    entities: { type: "array", items: { type: "string" }, maxItems: 3 },
     more: { type: "boolean" },
     queries: { type: "array", items: { type: "string" } },
   },
@@ -49,6 +50,8 @@ points：check 时提取原话里的问题或说法，1 到 ${limits.points} 个
 - main：这段话最想让人相信的点填 true。先摆一个现象、再由它下结论的，只有结论填 true；并列的几件事都填 true。只交代时间、天气、场合的铺垫（天冷了、快过年了），填 false。
 
 more：除了列出来的，还有别的能查、读者会信的说法没列进来，填 true；都列了就填 false。挑的时候，先挑信了会出事的，再挑这段话最想让人信的。
+
+遇到多个独立的公开核查点时，在 entities 中按重要性列出至多三个不同的公开主题名，使用各自的标准条目名，便于分别查到每一方。涉及比较时优先列出被比较的对象。为避免扩大发送范围，单一核查点、私人姓名、联系方式或用户链接均不纳入 entities。只保留原话给出的比较指标，避免引入新主张。
 
 公开资料检索另填四个字段。field 填 health（医学、健康、食品安全）、space（天文航天）或 general（其他）。zh 填两三个空格分开的中文检索词，第一个是精确主题名，后面保留原话的年龄、剂量、金额等关键条件，方便查找直接回答问题的报道。en 填对应的两到四个英文检索词，subject 填核心主题的一个英文名词或短语，优先使用物质或疾病的标准名称，便于查专业目录。为保护个人隐私，搜索词和主题只包含公开事实，不含私人姓名、联系方式、用户链接或原始聊天内容；没有公开事实时这三个词填空字符串。
 
@@ -79,10 +82,22 @@ type Reply = Partial<PublicPlan> & { intent: "clarify" | "check"; points: Array<
 
 export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Understanding> {
   const limits = limitsFor(message);
-  const output = await callJson<Reply>({
-    step: "understand", system: systemFor(limits), schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 6000,
-    user: `今天是 ${today}。\n\n原话：\n${message}`,
-  });
+  const parse = async (feedback = "") => {
+    ctx.signal?.throwIfAborted();
+    const output = await callJson<Reply>({
+      step: "understand", system: systemFor(limits) + feedback, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 6000,
+      user: `今天是 ${today}。\n\n原话：\n${message}`,
+    });
+    return compile(output, message, limits);
+  };
+  try { return await parse(); }
+  catch (error) {
+    if (!(error instanceof InvalidPlanError) || (ctx.deadlineMs ?? Infinity) - Date.now() < 15_000) throw error;
+    return parse(`\n上一次计划未通过校验（${error.message}）。重新核对原文。没有具体命题或问题时用 clarify 并清空两组列表；check 必须有可逐字定位的要点，公开问题还须提供可用主题词。`);
+  }
+}
+
+function compile(output: Reply, message: string, limits: Limits): Understanding {
   if (output.intent === "clarify" && !output.points.length && !output.queries.length) return { kind: "clarify" };
   if (output.intent !== "check") throw new InvalidPlanError("Conflicting intent and points");
   const seen = new Set<string>();
@@ -104,7 +119,8 @@ export async function understand(message: string, today: string, ctx: ExecutionB
   const leftOut = points.length >= limits.points && (output.more === true || output.points.length > limits.points);
   const notice = leftOut ? { notice: `说法比较多，只查了最要紧的 ${points.length} 点，别的还没有查。` } : {};
   if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { kind: "local", points: grounded, ...notice };
-  const plan = publicPlan(output, queries);
+  const multiple = points.filter(p => p.kind === "fact" || p.kind === "question").length > 1;
+  const plan = publicPlan({ ...output, entities: multiple ? output.entities ?? [] : [] }, queries);
   if (!plan) throw new InvalidPlanError("Missing public topics");
   const [head, ...tail] = queries;
   return { kind: "search", points: grounded, queries: [head || plan.zh || plan.en, ...tail], plan, ...notice };

@@ -60,7 +60,7 @@ const system = `有人收到一段话，想知道能不能信。你对着查到�
 - 规定分几年到位、可以提前、有少数人例外，都只是没提到的条件。“要、才能、都”是平常说话的口气，不等于“一律”；原话没说“一律、没有例外”，就判 mostly-true，不判 exaggerated。
 - 要核对适用人群、时间和条件，尤其检查引文前后。为避免把特例当成普遍规律，只针对某个群体的段落只能证明该群体的情况，普通人群的说法要找普遍适用的段落。对列表优先引用引导句和对应条目所在的连续原文。为避免把可能性说成必然，答案应保留原文中表示可能性和剂量的限定词。
 - 个人经验、百科和搜索摘要可作为线索。涉及医疗和政策时，只有能直接回答问题的机构资料、研究或有明确出处的报道才能定论，若原话明确给出的金额、年龄或剂量未被证实，要说清哪些还查不清。
-- 材料复述了这个说法，不等于支持它。
+- 材料复述了这个说法，不等于支持它。引文需要直接说明要查的关系，只有主题相关或描述了另一种现象时标 background。缺直接引文时补查词优先用解释这种关系的英文或中文短语。
 - “有关联”不等于“造成”，一项初步研究不等于已经证实。
 - 发布规定的机构、法规原文、做研究的机构，分量最重；引用它们的报道其次；没写出处的文章最轻。几页互相转载，只算一份。
 - 规定以最新的为准。拿旧事、旧图当成刚发生的事，这一点就不属实。
@@ -93,7 +93,7 @@ export async function weigh(message: string, points: Point[], pages: Page[], tod
   const asked = points.map((p) => `${p.id}${p.main ? "（主要）" : ""}${p.kind === "question" ? "（提问）" : p.kind === "forecast" ? "（预测）" : ""}：${p.claim}`).join("\n");
   const draft = await callJson<Partial<Draft> & Pick<Draft, "label" | "answer">>({
     step: "weigh", system, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 12000,
-    user: `今天是 ${today}。\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${lostQuotes.length ? `\n\n上一次抄的这几句，在材料里找不到。重新判，quote 要从材料里一字不差地抄：\n${lostQuotes.join("\n")}` : ""}`,
+    user: `今天是 ${today}。\n\n原话：\n${message}\n\n要判断的点：\n${asked}\n\n材料：\n${pageTexts || "（没有读到任何网页）"}${lostQuotes.length ? `\n\n以下引文无法唯一定位。重新判，quote 逐字抄录足以区分对象的连续上下文，列表带上引导句，不能只抄单个重复词组：\n${lostQuotes.join("\n")}` : ""}`,
   });
   return {
     label: draft.label, answer: sentence(draft.answer), twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [],

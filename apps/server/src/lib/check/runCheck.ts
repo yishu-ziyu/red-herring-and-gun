@@ -1,6 +1,6 @@
 /**
  * 一次核查：读懂这段话 → 搜索并打开网页 → 对着正文判断 → 程序核对引文 → 证据不够时换个找法再来一轮。
- * 每走一步发一份快照。只有搜索整体不可用、模型整体不可用才算没查成；这两种情况抛错，不冒充“查不清”。
+ * 需要补充时不进入检索。执行故障交给任务层分类，只有证据不足才显示“查不清”。
  */
 import type { InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
 import { withExecutionBudget, type ExecutionBudget } from "../executionBudget.js";
@@ -82,7 +82,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
   const judge = async (budget: typeof ctx, lostQuotes: string[] = []) => {
     const draft = await weigh(prompt, points, state.pages, today(), lostQuotes, budget);
     note("weigh", draft);
-    return verifyDraft(points, state.pages, draft);
+    return verifyDraft(points, state.pages, draft, budget);
   };
   let verdict = await judge(ctx);
   if (timeLeft() <= SECOND_ROUND_NEEDS_MS) return finish(verdict);
