@@ -7,7 +7,7 @@ import { dayOf, messageOf, TONE_TEXT, toneOf } from "@/lib/present";
 import { hrefOf, navigate } from "@/lib/route";
 import { cx, Problem } from "./ui";
 
-const STATE = (row: HistoryRow) => (row.status === "completed" ? "" : isOver(row.status) ? "没查完" : "正在查");
+const STATE = (row: HistoryRow) => (row.status === "completed" ? "" : row.status === "clarify" ? "待补充" : isOver(row.status) ? "没查完" : "正在查");
 
 export function History({ open, onClose }: { open: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);

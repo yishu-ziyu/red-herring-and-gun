@@ -10,7 +10,8 @@ import type { ReadInput } from "./readInput.js";
 import { verdictWithoutSearch, verifyDraft } from "./verify.js";
 import { toSnapshot, type CheckState } from "./snapshot.js";
 import type { Page, Verdict } from "./types.js";
-import { understand, wholeMessageAsPoint } from "./understand.js";
+import { publicPlan } from "../search/publicSearch.js";
+import { understand } from "./understand.js";
 import { weigh } from "./weigh.js";
 
 /** 剩下的时间不够再搜、再判一轮时，就用第一轮的结果。 */
@@ -41,7 +42,9 @@ type CheckInput = ExecutionBudget & ReadInput & {
 
 const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Shanghai" });
 
-export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot> {
+type CheckResult = { outcome: "clarify" } | { outcome: "completed"; snapshot: InvestigationSnapshot };
+
+export async function runCheck(input: CheckInput): Promise<CheckResult> {
   const { message, prompt, linkedPages, recorder } = input;
   const ctx = { env: input.env, signal: input.signal, deadlineMs: input.deadlineMs };
   const state: CheckState = { message, phase: "received", points: [], pages: [], linkedPages, notice: input.notice };
@@ -53,7 +56,7 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
     return snapshot;
   };
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
-  const finish = (verdict: Verdict) => publish({ phase: "complete", verdict });
+  const finish = (verdict: Verdict): CheckResult => ({ outcome: "completed", snapshot: publish({ phase: "complete", verdict }) });
   const keep = (page: Page) => {
     page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt, foundBy: page.foundBy } });
     publish({ pages: [...state.pages, page] });
@@ -64,23 +67,14 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
 
   for (const page of linkedPages) page.materialId ??= recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title } });
   publish({});
-  const usesPublic = ctx.env.SEARCH_MODE === "public" || ctx.env.SEARCH_MODE === "fallback";
-  let parsed = await understand(prompt, today(), ctx).catch((error) => {
-    input.signal?.throwIfAborted();
-    console.warn("[check] 读懂这一步失败", error);
-    return wholeMessageAsPoint(message);
-  });
-  // 公开目录需要主题词。首次拆解为空或失败时重试一次，不把整段私人原文交给目录。
-  if (usesPublic && parsed.queries.length && !parsed.plan) {
-    input.signal?.throwIfAborted();
-    parsed = await understand(prompt, today(), ctx);
-    if (parsed.queries.length && !parsed.plan) throw new Error("无法提取公开检索主题");
-  }
-  const { points, queries, plan, notice = "" } = parsed;
-  note("understand", { points, queries, plan });
+  const parsed = await understand(prompt, today(), ctx);
+  input.signal?.throwIfAborted();
+  note("understand", parsed);
+  if (parsed.kind === "clarify") return { outcome: "clarify" };
+  const { points, notice = "" } = parsed;
   publish({ phase: "decomposed", points, notice: `${input.notice ?? ""}${notice}` });
-  if (!queries.length) return finish(verdictWithoutSearch(points));
-
+  if (parsed.kind === "local") return finish(verdictWithoutSearch(points));
+  const { queries, plan } = parsed;
   const focus = points.map((p) => p.claim);
   publish({ phase: "investigating" });
   await gather(queries, focus, linkedPages, { ...ctx, plan }, keep);
@@ -108,12 +102,8 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
     publish({ phase: "investigating" });
     // 第二轮是加分项：搜不到、判不出，都退回第一轮的结果。
     try {
-      const followUp = plan && {
-        field: plan.field,
-        zh: verdict.nextQueries.find(q => /\p{Script=Han}/u.test(q)) ?? "",
-        en: verdict.nextQueries.find(q => /^[a-z0-9 -]+$/i.test(q)) ?? "",
-        subject: "",
-      };
+      const followUp = publicPlan({ field: plan.field }, verdict.nextQueries);
+      if (!followUp) return finish(verdict);
       await withExecutionBudget((signal) => gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], { ...retry, signal, plan: followUp }, (page) => {
         if (!signal.aborted) keep(page);
       }), budget);

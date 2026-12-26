@@ -4,6 +4,8 @@
  * 不认识 SSE：订阅者来去不影响执行，取消是 run 自己的操作。
  */
 import type { InterruptionReason } from "../../../../shared/investigation/schema.js";
+import { ProviderFallbackError } from "../providerRouter.js";
+import { InvalidPlanError } from "../check/understand.js";
 import { SearchUnavailableError } from "../check/gather.js";
 import { readInput, UnreadableMaterialError } from "../check/readInput.js";
 import { runCheck } from "../check/runCheck.js";
@@ -31,7 +33,7 @@ export async function runInvestigation(deps: InvestigationRunDeps, request: Inve
     runs.end(runId, ending);
   } catch (error) {
     console.error(`[run] result could not be published runId=${runId}`, error);
-    try { runs.end(runId, { outcome: "server-error", message: request.message }); }
+    try { runs.end(runId, { outcome: "server-error", reason: "server-error", message: request.message }); }
     catch (storageError) {
       console.error(`[run] failure could not be persisted runId=${runId}`, storageError);
       runs.abandon(runId);
@@ -39,11 +41,13 @@ export async function runInvestigation(deps: InvestigationRunDeps, request: Inve
   }
 }
 
-function reasonOf(error: unknown): InterruptionReason {
+function reasonOf(error: unknown): Exclude<InterruptionReason, "cancelled"> {
   if (error instanceof UnreadableMaterialError) return "material-unreadable";
   if (error instanceof SearchUnavailableError) return "search-unavailable";
   if (error instanceof ExecutionTimeoutError) return "timed-out";
-  return "model-unavailable";
+  if (error instanceof ProviderFallbackError) return "model-unavailable";
+  if (error instanceof InvalidPlanError) return "invalid-plan";
+  return "server-error";
 }
 
 async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, request: InvestigationRequest): Promise<RunEnding> {
@@ -56,7 +60,7 @@ async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, requ
     const recorder = createRunRecorder(runId);
     // run_inputs 已随任务原子写入，原图重查直接读取它。
     runs.begin(runId);
-    const snapshot = await withExecutionBudget(async (signal) => {
+    const result = await withExecutionBudget(async (signal) => {
       const read = await readInput(message, images, { env, signal, deadlineMs });
       message = read.message;
       return runCheck({
@@ -65,11 +69,11 @@ async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, requ
       });
     }, { signal: cancelled ?? undefined, timeoutMs: totalTimeoutMs, label: "整体核查" });
     recorder.assertHealthy();
-    return { outcome: "completed", message, snapshot };
+    return { ...result, message };
   } catch (error) {
     if (cancelled?.aborted) return { outcome: "cancelled", message, reason: "cancelled" };
     const reason = reasonOf(error);
     console.error(`[run] ${reason} runId=${runId}`, error);
-    return { outcome: reason === "timed-out" ? "timed-out" : "server-error", message, reason };
+    return reason === "timed-out" ? { outcome: "timed-out", message, reason } : { outcome: "server-error", message, reason };
   }
 }

@@ -24,7 +24,8 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
   const over = !run || isOver(run.status);
   const text = messageOf(snapshot.originalClaim);
   const compare = text.length > LONG_MESSAGE || (points.length > 1 && text.length >= 64);
-  const now = over ? verdict?.headline ?? interruption(snapshot, run).title
+  const clarify = run?.status === "clarify";
+  const now = clarify ? "待补充原话" : over ? verdict?.headline ?? interruption(snapshot, run).title
     : run.status === "cancelling" ? "正在停止" : STEPS[stepOf(snapshot)];
   useEffect(() => {
     document.title = `${now} · 红鲱鱼与枪`;
@@ -34,17 +35,23 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
     <main
       className={cx("report mx-auto grid w-full max-w-[752px] grid-cols-1 gap-8 px-4 pt-4 pb-20 lg:pt-8",
         compare && "lg:max-w-[1120px] lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] lg:gap-x-14")}
-      data-phase={over ? (verdict ? "complete" : "interrupted") : snapshot.phase}
+      data-phase={clarify ? "clarify" : over ? (verdict ? "complete" : "interrupted") : snapshot.phase}
     >
       <p role="status" className="sr-only">{now}</p>
       <div className={cx("flex min-w-0 flex-col gap-4", compare && "lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:self-start lg:overflow-y-auto lg:pr-3")}>
         <Message text={text} points={points} />
-        {run && over ? <EditMessage run={run} /> : null}
-        {snapshot.notice ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
+        {run && over && !clarify ? <EditMessage run={run} /> : null}
+        {snapshot.notice && !clarify ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
       </div>
       <div className="flex min-w-0 flex-col gap-8">
         {reconnecting && !over ? <p role="status" className="text-sm text-half">进度连接中断，正在重试。这里显示的是上次收到的进度。</p> : null}
-        {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress snapshot={snapshot} points={points} run={run} />}
+        {clarify ? (
+          <section data-clarify>
+            <h1 className="text-lg font-semibold">还没识别出要核查的具体说法</h1>
+            <p className="mt-2 mb-4 text-base">可以补上想核查的那句原话，也可以加上前后几句。</p>
+            <EditMessage run={run} />
+          </section>
+        ) : verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress snapshot={snapshot} points={points} run={run} />}
       </div>
     </main>
   );
@@ -52,9 +59,9 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
 
 function EditMessage({ run }: { run: Run }) {
   const { busy } = useDraft();
-  return <Button look="quiet" className="self-start" disabled={busy} onClick={() => {
+  return <Button look={run.status === "clarify" ? "dark" : "quiet"} className="self-start" disabled={busy} onClick={() => {
     if (editRun(run)) navigate({ view: "home" });
-  }}>编辑后再查</Button>;
+  }}>{run.status === "clarify" ? "补充原话" : "编辑后再查"}</Button>;
 }
 
 const STEPS = ["读懂这段话，看要查哪几点", "打开网页找依据", "对着网页原文逐点判断"] as const;

@@ -84,7 +84,7 @@ export function verdictOf(snapshot: Snapshot): VerdictView | null {
   };
 }
 
-const SPOKEN: Record<LabelKey, string> = {
+const SPOKEN: Record<Exclude<LabelKey, "answered">, string> = {
   true: "是真的", "mostly-true": "大体是真的", "partly-true": "有真有假", exaggerated: "说得太重了", false: "不是真的",
   unresolved: "现在还说不准", uncheckable: "没法查证", disputed: "各家说法不一样", opinion: "是个人看法，没有真假",
 };
@@ -99,16 +99,16 @@ export function replyText(snapshot: Snapshot, shareUrl = ""): string {
   if (!verdict) return "";
   // 争议或无法判断时，单引一方会误导。混合结论优先说明哪里有误。
   const direction = verdict.harmful || ["false", "exaggerated", "partly-true"].includes(verdict.label) ? "contradict"
-    : ["true", "mostly-true"].includes(verdict.label) ? "support" : null;
+    : ["true", "mostly-true", "answered"].includes(verdict.label) ? "support" : null;
   const quote = pointsOf(snapshot)
     .filter((point) => (!verdict.harmful || point.harmful) && (direction === "support"
-      ? point.label === "true" || point.label === "mostly-true"
+      ? point.label === "answered" || point.label === "true" || point.label === "mostly-true"
       : point.label === "false" || point.label === "exaggerated" || point.label === "partly-true"))
     .sort((a, b) => weight(a.label) - weight(b.label))
     .flatMap((point) => point.quotes)
     .find((q) => q.role === direction && q.source.material !== "user-intake");
   return [
-    verdict.harmful ? `我查了一下，这段话别照做，${doNotFollow(snapshot)!.why}。` : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
+    verdict.label === "answered" ? "" : verdict.harmful ? `我查了一下，这段话别照做，${doNotFollow(snapshot)!.why}。` : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
     verdict.answer,
     quote ? `${siteOf(quote.source)}原文：“${quote.text}”\n${quote.source.url}` : "",
     shareUrl ? `完整的核对过程：${shareUrl}` : "",
@@ -141,7 +141,9 @@ export const WHY_STOPPED: Record<InterruptionReason, { title: string; detail: st
   cancelled: { title: "已经停下", detail: "你停下了这次核查，还没有结论。" },
   "timed-out": { title: "没查完", detail: "查太久了，先停在这里，还没有结论。这次不算次数，换个时间再查。" },
   "search-unavailable": { title: "搜索未完成", detail: "这次未能从搜索服务取得可用资料，暂时无法判断真假。原话已保留，不扣核查次数。" },
-  "model-unavailable": { title: "没查成", detail: "核查服务这会儿没回应。这不代表这段话是真的或假的。这次不算次数，过几分钟再试。" },
+  "model-unavailable": { title: "没查成", detail: "这次没能从模型取得可用的回答。原话已保留，不扣核查次数，可以稍后重试。" },
+  "invalid-plan": { title: "没能整理出核查要点", detail: "这次没能从原话生成可靠的检索词。原话已保留，不扣核查次数，可以重试。" },
+  "server-error": { title: "核查中断", detail: "处理这次核查时出了错。原话已保留，不扣核查次数，可以重试。" },
   "material-unreadable": { title: "没读出来", detail: "图片看不清，或者链接要登录才能打开。把里面的文字直接贴进来再试，这次不算次数。" },
   restarted: { title: "没查完", detail: "服务刚重启，还没有结论。这次不算次数，再查一次就好。" },
 };

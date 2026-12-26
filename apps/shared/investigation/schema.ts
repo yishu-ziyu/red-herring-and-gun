@@ -12,7 +12,7 @@ const closed = { additionalProperties: false } as const;
 const oneOf = <const T extends readonly string[]>(...values: T) => Type.Unsafe<T[number]>(Type.Enum([...values]));
 
 /** 核查进行到哪一步。页面显示进度只看它。 */
-const PhaseSchema = oneOf("received", "decomposed", "investigating", "judging", "complete", "interrupted");
+const PhaseSchema = oneOf("received", "decomposed", "investigating", "judging", "complete", "clarify", "interrupted");
 export type InvestigationPhase = Static<typeof PhaseSchema>;
 
 /** 老记录只有 judgment，没有 label；显示时由 judgment 推出 label。 */
@@ -119,7 +119,7 @@ const SnapshotSchema = Type.Object(
     method: Type.Optional(Type.Integer({ minimum: 1 })),
     phase: PhaseSchema,
     /** 没查完的原因；老记录只有 cancelled 或不写。 */
-    interruptionReason: Type.Optional(oneOf("cancelled", "timed-out", "search-unavailable", "model-unavailable", "material-unreadable", "restarted")),
+    interruptionReason: Type.Optional(oneOf("cancelled", "timed-out", "search-unavailable", "model-unavailable", "invalid-plan", "server-error", "material-unreadable", "restarted")),
     /** 有一部分没读出来或没查到时，页面上要写明的那句话。 */
     notice: Type.Optional(Type.String()),
     claims: Type.Array(ClaimSchema),

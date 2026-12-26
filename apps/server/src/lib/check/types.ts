@@ -1,13 +1,16 @@
 import type { LabelKey } from "../../../../shared/domain/labels.js";
 import type { Harm } from "../../../../shared/investigation/harm.js";
 
-export type PointKind = "fact" | "forecast" | "opinion" | "private";
+export type PointKind = "fact" | "question" | "forecast" | "opinion" | "private";
 
 /** 一段话里读者会单独相信或不信的一点。quote 是原话里连续的一段字。 */
 export type Point = { id: string; quote: string; claim: string; kind: PointKind; main: boolean };
 
-/** notice：有说法没查到时，页面上要写明的那句话。 */
-export type Understanding = { points: Point[]; queries: string[]; notice?: string; plan?: import("../search/publicSearch.js").PublicPlan };
+type Points = { points: [Point, ...Point[]]; notice?: string };
+export type Understanding =
+  | { kind: "clarify" }
+  | (Points & { kind: "local" })
+  | (Points & { kind: "search"; queries: [string, ...string[]]; plan: import("../search/publicSearch.js").PublicPlan });
 
 /** 打开读过的一页。text 是正文全文，passage 是给模型看的相关段落。 */
 export type Page = {

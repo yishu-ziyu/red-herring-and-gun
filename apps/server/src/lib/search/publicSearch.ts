@@ -1,12 +1,26 @@
 import { fetchPage } from "../publicWeb.js";
 import type { SearchSource } from "./providers.js";
 
-export type PublicPlan = {
+type Topics = {
   field: "health" | "space" | "general";
   zh: string;
   en: string;
   subject: string;
 };
+
+declare const ready: unique symbol;
+export type PublicPlan = Readonly<Topics> & { readonly [ready]: true };
+
+/** 入口与实际发往目录的词使用同一套清洗，避免有计划却发不出任何请求。 */
+export function publicPlan(raw: Partial<Topics>, queries: string[]): PublicPlan | undefined {
+  const field = raw.field ?? "general";
+  const candidates = queries.map(topic).filter(Boolean);
+  const zh = topic(raw.zh) || candidates.find(q => /\p{Script=Han}/u.test(q)) || "";
+  const subject = topic(raw.subject);
+  const en = topic(raw.en) || candidates.find(q => /^[a-z][a-z0-9 -]*$/i.test(q)) || subject;
+  if (!zh && !en) return undefined;
+  return { field, zh, en, subject } as PublicPlan;
+}
 
 type Link = SearchSource;
 const headers = { "User-Agent": "RedHerring/1.0 (+https://github.com/yishu-ziyu/red-herring-and-gun)" };
@@ -87,9 +101,7 @@ async function space(query: string, signal: AbortSignal): Promise<Link[]> {
 }
 
 export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promise<Link[][]> {
-  const zh = topic(plan.zh);
-  const en = topic(plan.en);
-  const subject = topic(plan.subject);
+  const { zh, en, subject } = plan;
   const jobs: [string, Promise<Link[]>][] = [];
   if (plan.field === "health" && subject) jobs.push(["MedlinePlus", medicine(subject, signal)]);
   if (plan.field === "health" && en) jobs.push(["Europe PMC", studies(en, signal)]);

@@ -82,7 +82,7 @@ interface CallJsonParams {
  * 完整诊断（每家的 provider/model + 原始错误串）放在 providerErrors 上，
  * 供结构化日志/事件透传，绝不上屏。
  */
-class ProviderFallbackError extends Error {
+export class ProviderFallbackError extends Error {
   providerErrors: string[];
   constructor(message: string, providerErrors: string[]) {
     super(message);

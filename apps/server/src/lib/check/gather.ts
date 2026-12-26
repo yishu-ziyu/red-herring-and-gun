@@ -136,7 +136,7 @@ export async function gather(
   queries: string[],
   focus: string[],
   known: Page[],
-  ctx: ExecutionBudget & { env: Env; plan?: PublicPlan },
+  ctx: ExecutionBudget & { env: Env; plan: PublicPlan },
   onPage: (page: Page) => void,
 ): Promise<Page[]> {
   queries = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
@@ -155,11 +155,10 @@ export async function gather(
   if (targets.length) {
     const pages = await readTargets(targets.slice(0, limits.most), focus, queries, ctx, onPage);
     if (pages.length) return pages;
-    if (mode !== "fallback" || !plan) throw new SearchUnavailableError(["候选网页均未读到正文"]);
+    if (mode !== "fallback") throw new SearchUnavailableError(["候选网页均未读到正文"]);
     for (const attempted of targets.slice(0, limits.most)) have.add(attempted.url);
   }
   if (mode === "public" || mode === "fallback") {
-    if (!plan) throw new SearchUnavailableError(["没有可用于公开检索的主题词"]);
     const signal = ctx.signal ?? new AbortController().signal;
     const extra = await publicSearch(plan, signal);
     if (!extra.length) throw new SearchUnavailableError(["公开检索暂时不可用"]);
@@ -175,7 +174,7 @@ export async function gather(
 
 async function readTargets(
   targets: Hit[], focus: string[], queries: string[],
-  ctx: ExecutionBudget & { plan?: PublicPlan }, onPage: (page: Page) => void,
+  ctx: ExecutionBudget & { plan: PublicPlan }, onPage: (page: Page) => void,
 ): Promise<Page[]> {
   const { plan } = ctx;
   const limits = pageLimits(focus.length);
@@ -197,7 +196,7 @@ async function readTargets(
       site: hit.publisher || hostOf(hit.url),
       date: read.date || normalizePublishedDate(hit.publishedAt) || "",
       text: read.text,
-      passage: relevantPassage(read.text, [...focus, ...queries, plan?.en ?? "", plan?.zh ?? ""]),
+      passage: relevantPassage(read.text, [...focus, ...queries, plan.en, plan.zh]),
       foundBy: hit.foundBy,
       truncated: read.truncated,
       retrievedAt: new Date().toISOString(),

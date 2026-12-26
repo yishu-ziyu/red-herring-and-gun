@@ -4,7 +4,7 @@ import { quoteMatcher } from "../../../../shared/investigation/quote.js";
 import type { Evidence, Page, Point, PointVerdict, Verdict } from "./types.js";
 import type { Draft } from "./weigh.js";
 
-const NOT_FACT: Record<Exclude<Point["kind"], "fact">, { label: LabelKey; reason: string }> = {
+const NOT_FACT: Record<Exclude<Point["kind"], "fact" | "question">, { label: LabelKey; reason: string }> = {
   opinion: { label: "opinion", reason: "这是评价，没有真假可查。" },
   forecast: { label: "uncheckable", reason: "还没发生的事，现在没人能证实。" },
   private: { label: "uncheckable", reason: "没有公开记录，网上查不到。" },
@@ -14,6 +14,7 @@ const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
   const supports = evidence.some((e) => e.stance === "supports");
   const refutes = evidence.some((e) => e.stance === "refutes");
   switch (label) {
+    case "answered":
     case "true":
     case "mostly-true": return supports;
     case "false": return refutes;
@@ -28,6 +29,8 @@ const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
 function wholeFrom(points: PointVerdict[]): LabelKey {
   const main = points.filter((p) => p.point.main);
   const labels = new Set((main.length ? main : points).map((p) => p.label));
+  if (labels.size === 1) return [...labels][0]!;
+  labels.delete("answered");
   if (labels.size === 1) return [...labels][0]!;
   const settled = [...labels].filter((l) => !["unresolved", "uncheckable", "opinion"].includes(l));
   if (!settled.length) return "unresolved";
@@ -65,6 +68,11 @@ function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
   const missing = drafted?.missing ?? "";
   if (!drafted || !backed(drafted.label, evidence)) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
+  if (point.kind === "question" && drafted.label !== "unresolved" && drafted.label !== "disputed") {
+    return backed("answered", evidence)
+      ? { point, label: "answered", evidence, reason: drafted.reason, missing }
+      : { point, label: "unresolved", evidence, reason: "没有找到能直接回答问题的原文。", missing };
+  }
   const harm = drafted.label === "false" && drafted.harm !== "none" ? { harm: drafted.harm } : {};
   return { point, label: drafted.label, evidence, reason: drafted.reason, missing, ...harm };
 }
@@ -98,11 +106,11 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
   // 总结和建议属于原标签，改判后只使用核对过的主要分点。
-  const keepWords = label === draft.label;
+  const keepWords = label === draft.label || (label === "answered" && verdicts.every(v => !v.point.main || v.label === "answered"));
   const main = verdicts.some((v) => v.point.main) ? verdicts.filter((v) => v.point.main) : verdicts;
   const reasons = main.filter((v) => v.label === label || label === "partly-true").map((v) => v.reason.trim()).filter(Boolean);
   const fallback = label === "unresolved" ? UNSETTLED_ANSWER : [...new Set(reasons)].join("") || `这段话${labelText(label)}。`;
-  const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
+  const hasTwist = keepWords && !["answered", "true", "mostly-true", "unresolved"].includes(label);
   return {
     label,
     answer: (keepWords && draft.answer.trim()) || fallback,
@@ -117,7 +125,10 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
 
 /** 全是评价或外人查不到的事：不搜索，直接说明。 */
 export function verdictWithoutSearch(points: Point[]): Verdict {
-  const verdicts = points.map((point): PointVerdict => ({ point, ...NOT_FACT[point.kind === "fact" ? "private" : point.kind], evidence: [], missing: "" }));
+  const verdicts = points.map((point): PointVerdict => {
+    if (point.kind !== "opinion" && point.kind !== "private") throw new Error("Public point requires search");
+    return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
+  });
   const opinion = verdicts.every((v) => v.label === "opinion");
   return {
     label: opinion ? "opinion" : "uncheckable",
