@@ -138,14 +138,16 @@ export async function gather(
   const limits = pageLimits(focus.length);
   const have = new Set(known.map((page) => page.url));
   const targets = rank(await searchAll(queries, have, limits.most, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
-  const signal = ctx.signal ?? new AbortController().signal;
+  const round = new AbortController();
+  const signal = ctx.signal ? AbortSignal.any([ctx.signal, round.signal]) : round.signal;
+  signal.throwIfAborted();
   const pages: Page[] = [];
-  let open = true;
-  let enough: () => void = () => {};
-  const readEnough = new Promise<void>((resolve) => { enough = resolve; });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finish!: () => void;
+  const enough = new Promise<void>((resolve) => { finish = resolve; });
   const reads = targets.map(async (hit) => {
     const read = await readPageText(hit.url, signal).catch(() => { ctx.signal?.throwIfAborted(); return null; });
-    if (!open) return;
+    if (signal.aborted) return;
     // 打不开正文的网页不当证据：搜索摘要经常缺了“但是”后面那半句。
     if (!read) return;
     const page: Page = {
@@ -160,12 +162,14 @@ export async function gather(
     };
     pages.push(page);
     onPage(page);
-    if (pages.length >= limits.enough) enough();
+    if (pages.length === limits.enough) timer = setTimeout(finish, STRAGGLER_MS);
   });
-  const all = Promise.all(reads);
-  await Promise.race([all, readEnough.then(() => new Promise((resolve) => setTimeout(resolve, STRAGGLER_MS)))]);
-  open = false;
-  all.catch(() => {});
-  ctx.signal?.throwIfAborted();
+  try {
+    await Promise.race([Promise.all(reads), enough]);
+    ctx.signal?.throwIfAborted();
+  } finally {
+    clearTimeout(timer);
+    round.abort();
+  }
   return pages;
 }
