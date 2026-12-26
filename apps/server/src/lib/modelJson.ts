@@ -78,10 +78,12 @@ function escapeUnescapedInnerQuotes(json: string): string {
 
 export class ModelOutputError extends Error {
   kind: "unparsable" | "schema";
-  constructor(kind: "unparsable" | "schema", message: string) {
+  details: string[];
+  constructor(kind: "unparsable" | "schema", message: string, details: string[] = []) {
     super(message);
     this.name = "ModelOutputError";
     this.kind = kind;
+    this.details = details;
   }
 }
 
@@ -104,19 +106,53 @@ export function parseModelJson(text: string, label: string, schema: object): unk
     throw new ModelOutputError("unparsable", `${label} 返回 JSON 无法解析（输出不完整或语法错误：${reason.slice(0, 120)}${near}）`);
   }
   if (!output || typeof output !== "object" || Array.isArray(output) || !Value.Check(schema as TSchema, output)) {
-    throw new ModelOutputError("schema", `${label} 输出字段不符合 responseSchema`);
+    const details =
+      !output || typeof output !== "object" || Array.isArray(output)
+        ? ["/: 顶层必须是 JSON 对象"]
+        : [...Value.Errors(schema as TSchema, output)]
+            .slice(0, 8)
+            .map((err) => `${err.instancePath || "/"}: ${err.message}`);
+    const summary = details.slice(0, 3).join("; ");
+    throw new ModelOutputError(
+      "schema",
+      `${label} 输出字段不符合 responseSchema${summary ? `（${summary}）` : ""}`,
+      details,
+    );
   }
   return output;
 }
 
-export function repairRequest(brokenText: string, originalUserContent: string): string {
+export function repairRequest(
+  brokenText: string,
+  originalUserContent: string,
+  parseError?: ModelOutputError,
+): string {
   const broken = brokenText.length > 14000 ? `${brokenText.slice(0, 14000)}\n…[truncated]` : brokenText;
   const original =
     originalUserContent.length > 6000
       ? `${originalUserContent.slice(0, 6000)}\n…[truncated]`
       : originalUserContent;
+  if (parseError?.kind === "schema") {
+    const issues = parseError.details.length
+      ? parseError.details.map((line) => `- ${line}`).join("\n")
+      : `- ${parseError.message}`;
+    return [
+      "你上一次输出虽然是 JSON，但以下字段不符合 RESPONSE SCHEMA 要求：",
+      issues,
+      "",
+      '请严格按 RESPONSE SCHEMA 补齐所有 required 必填字段并修正字段类型（字符串缺省填 ""，数组缺省填 []，布尔填 true/false，禁止省略必填字段或用 null 替代）。',
+      "只输出修正后的单个 JSON 对象，不要 markdown 代码块，不要解释。",
+      "",
+      "## 上一次需要修正的 JSON",
+      broken,
+      "",
+      "## 原任务（仅作字段参考）",
+      original,
+    ].join("\n");
+  }
   return [
     "你上一次输出不是合法 JSON，解析失败。",
+    ...(parseError?.message ? [`错误详情：${parseError.message}`] : []),
     "请只输出一个可被 JSON.parse 接受的 JSON 对象，不要 markdown 代码块，不要解释。",
     "字段结构必须与原任务要求一致；字符串里的引号必须正确转义；不要尾随逗号。",
     "",

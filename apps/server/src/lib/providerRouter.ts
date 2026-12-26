@@ -157,23 +157,42 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
         budgetSignal.throwIfAborted();
         logger.error("[orchestrate-provider] json_parse_error", {
           step, provider: provider.id, model,
-          message: parseError.message, textChars: raw.text?.length ?? 0,
+          kind: parseError.kind,
+          message: parseError.message,
+          ...(parseError.details.length ? { details: parseError.details } : {}),
+          textChars: raw.text?.length ?? 0,
         });
 
         repairAttempted.add(provider);
         logger.info("[orchestrate-provider] json_repair_retry", {
-          step, provider: provider.id, model, tag: "fallback",
+          step, provider: provider.id, model,
+          tag: parseError.kind === "schema" ? "schema_repair" : "syntax_repair",
         });
         const repairPrompt = [
           prompt,
           "",
           "# CRITICAL OUTPUT RULE",
           "Return ONLY one valid JSON object. No markdown fences. No commentary.",
+          "Every required field in # RESPONSE SCHEMA must be present with the exact declared type (never omit required fields or substitute null).",
           "Escape all quotes inside strings. No trailing commas. Complete all braces.",
         ].join("\n");
-        const repairedRaw = await call(repairPrompt, repairRequest(raw.text, user), budgetSignal);
+        const repairedRaw = await call(repairPrompt, repairRequest(raw.text, user, parseError), budgetSignal);
         budgetSignal.throwIfAborted();
-        return parseModelJson(repairedRaw.text, repairedRaw.model, schema) as T;
+        try {
+          return parseModelJson(repairedRaw.text, repairedRaw.model, schema) as T;
+        } catch (secondError) {
+          if (!(secondError instanceof ModelOutputError) || stageBudgetExpired()) throw secondError;
+          budgetSignal.throwIfAborted();
+          logger.info("[orchestrate-provider] json_repair_retry", {
+            step, provider: provider.id, model, tag: "fresh_retry",
+          });
+          const reminder = secondError.details.length
+            ? `\n\n# STRICT SCHEMA CHECKLIST (DO NOT REPEAT THESE ERRORS)\n${secondError.details.map((line) => `- ${line}`).join("\n")}`
+            : "";
+          const freshRaw = await call(repairPrompt + reminder, user, budgetSignal);
+          budgetSignal.throwIfAborted();
+          return parseModelJson(freshRaw.text, freshRaw.model, schema) as T;
+        }
       }
     }, { signal, deadlineMs: stageDeadlineMs, timeoutMs, label: `${step} ${provider.id}:${model}` });
   };
