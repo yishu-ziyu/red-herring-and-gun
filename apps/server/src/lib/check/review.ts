@@ -22,8 +22,8 @@ const schema = {
           point: { type: "string" },
           proof: { type: "array", items: { type: "array", items: { type: "integer", minimum: 0 } } },
           complete: { type: "boolean" }, current: { type: "boolean" },
-          counter: { type: "string" }, core: { type: "string" }, gap: { type: "string" }, event: { type: "string" }, rule: { type: "string" },
-        }, required: ["point", "proof", "complete", "current", "gap"],
+          counter: { type: "string" }, core: { type: "string" }, gap: { type: "string" }, event: { type: "string" }, lasting: { type: "boolean" },
+        }, required: ["point", "proof", "complete", "current", "lasting", "gap"],
       },
     },
     advice: { type: "boolean" }, twist: { type: "boolean" },
@@ -33,7 +33,7 @@ const schema = {
 };
 
 type Review = {
-  checks: { point: string; counter?: string; core?: string; event?: string; rule?: string; proof: number[][]; complete: boolean; current: boolean; gap: string }[];
+  checks: { point: string; counter?: string; core?: string; event?: string; lasting?: boolean; proof: number[][]; complete: boolean; current: boolean; gap: string }[];
   advice: boolean; twist: boolean; queries: string[];
   applicable: number[];
 };
@@ -46,7 +46,7 @@ complete 仅当选中的原句合起来能证实本点 facts 的每个事实，�
 当 requireCounter 为真，必须从直接引文逐字复制反例或明确否定原命题的短语到 counter。只说明“通常、主要”不能证明某个具体例外确实存在；找不到例外时留空并说明缺口。
 当 requireEvent 为真，event 要从同时写有答案年份的同一条引文逐字抄出所问事件的动作短语，不带年份。日期对应不同事件或只有准备阶段时留空并拒绝。
 current 按各 point 的 timeSensitive 判断原句是否适用于所问时期。非时效点填 true，不受其他点的时效要求影响。法律、法规和机构正式公布的规定，生效后一直有效到被改掉为止：引文写的是已经生效的规定，材料里没有更新或相反的说法，填 true，不因为报道旧就填 false。价格、班次、活动、名额、服务范围，以及试点和预告，过往报道不能单独证明今天仍然有效，填 false。适用地域对不上、材料互相冲突时也填 false。
-当 requireRule 为真，本点的引文都满一年或没写日期。从引文或前后文逐字抄出说明规定已经定下并生效的那几个字到 rule，比如生效日期、施行、停止流通、继续有效。找不到就留空。
+lasting 看引文所写的事隔一年以上会不会自己变。已经生效的法律、法规、制度和正式公布的长期政策，机构已经作出的认定和分类，以及已经发生的事，被改掉之前一直算数，填 true。价格、费率、排班、营业时间、活动、名额、数量统计、现任人选，以及试点、预告、征求意见和写明期限的临时安排，填 false。拿不准填 false。
 最后分别审查 advice 和 twist。每一项中所有确定陈述都能由已通过的原句推出才填 true。只要夹带引文未给出的日期、动作、数字、办理渠道、限定或额外推论，该项就填 false。缺证时 queries 给一到三条换个找法的公开主题检索词，排除个人信息和链接。`;
 
 // 同主题但日期、金额等不同的句子很容易误过语义复核。让展示文本中的具体数字还能在原句中对上。
@@ -101,12 +101,6 @@ export function quantitiesMatch(text: string, evidence: Evidence[]) {
   return numbers(text).every(n => values.has(n));
 }
 
-/** 引文连同前后各 120 字。 */
-function around({ page, quote }: Evidence) {
-  const at = page.text.indexOf(quote);
-  return page.text.slice(Math.max(0, at - 120), at + quote.length + 120);
-}
-
 const YEAR = 365 * 86_400_000;
 export function currentSource(page: Evidence["page"], today: string) {
   const age = Date.parse(today) - Date.parse(page.date);
@@ -131,10 +125,11 @@ export function factsOf(reason: string) {
 function trimReason(reason: string, proven: Evidence[][], core?: string): { reason: string; facts: number[] } | undefined {
   if (/除非|如果|只有|仅限|前提|除外|例外|视情况|except|unless|however/i.test(reason)) return;
   let at = 0;
-  const kept = reason.split(/[。；;！？!?]|，(?!\d{3})/).map((part) => part.trim()).filter(Boolean).flatMap((text) => {
-    const facts = factsOf(text).map(() => at++);
-    return facts.every((i) => proven[i]?.length) ? [{ text, facts }] : [];
-  });
+  const clauses = reason.split(/[。；;！？!?]|，(?!\d{3})/).map((part) => part.trim()).filter(Boolean)
+    .map((text) => ({ text, facts: factsOf(text).map(() => at++) }));
+  const kept = clauses.filter(({ facts }) => facts.every((i) => proven[i]?.length));
+  // “每日限量内，可放心食用”去掉前半句就成了另一个意思。
+  if (clauses.some((c) => !kept.includes(c) && /^(?:若|当|在|对)|(?:内|下|时|后|前|中|期间|的话|情况|人群)$/.test(c.text))) return;
   const refutes = kept.some(({ facts }) => facts.some((i) => proven[i]!.some((e) => e.stance === "refutes")));
   const main = core?.trim().replace(/[。；，]+$/, "");
   if (!refutes || (core !== undefined && (!main || !kept.some(({ text }) => text.includes(main))))) return;
@@ -163,12 +158,13 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
 
   const points = rows.map(row => ({
     point: row.point.id, timeSensitive: row.point.timeSensitive ?? ctx.timeSensitive, requireCounter: needsCounterexample(row), requireEvent: !!eventYear(row),
-    requireRule: (row.point.timeSensitive ?? ctx.timeSensitive) && !row.evidence.some(e => e.stance !== "background" && currentSource(e.page, ctx.today)), kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
+    kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
     citations: entries.flatMap(({ row: owner, e }, id) => {
       if (owner !== row) return [];
       const role = row.point.kind === "question" ? "回答问题" : e.stance === "supports" ? "支持原主张" : "反驳原主张";
+      const at = e.page.text.indexOf(e.quote);
       return [{ id, role, title: e.page.title, site: e.page.site, published: e.page.date, quote: e.quote,
-        context: around(e) }];
+        context: e.page.text.slice(Math.max(0, at - 120), at + e.quote.length + 120) }];
     }),
   })).filter(p => p.citations.length);
   const review = await callJson<Review>({
@@ -225,10 +221,8 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     }
     for (const i of covered ? shown : facts.keys()) for (const e of proven[i]) allowed.add(e);
     const direct = row.evidence.filter(e => allowed.has(e));
-    const rule = check?.rule?.trim() ?? "";
-    // 旧规定要能从原文里找到它已经生效的字样。提醒人别照做的判断宁可多给，不因为网页旧就收回。
-    const inForce = direct.some(e => currentSource(e.page, ctx.today)) || !!row.harm ||
-      (rule.length >= 2 && direct.some(e => around(e).includes(rule)));
+    // 网页满一年后，只有长期有效的规定、认定和已经发生的事还能用来判断。提醒人别照做的判断宁可多给，不因为网页旧就收回。
+    const inForce = direct.some(e => currentSource(e.page, ctx.today)) || !!row.harm || check?.lasting === true;
     const stale = sensitive && !(check?.current && inForce);
     const year = eventYear(row);
     const event = check?.event?.trim();
