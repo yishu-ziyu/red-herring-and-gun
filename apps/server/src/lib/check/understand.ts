@@ -51,7 +51,7 @@ points：check 时提取原话里的问题或说法，1 到 ${limits.points} 个
 
 more：除了列出来的，还有别的能查、读者会信的说法没列进来，填 true；都列了就填 false。挑的时候，先挑信了会出事的，再挑这段话最想让人信的。
 
-遇到多个独立的公开核查点时，在 entities 中按重要性列出至多三个不同的公开主题名，使用各自的标准条目名，便于分别查到每一方。涉及比较时优先列出被比较的对象。为避免扩大发送范围，单一核查点、私人姓名、联系方式或用户链接均不纳入 entities。只保留原话给出的比较指标，避免引入新主张。
+在 entities 中按重要性列出至多三个独立的公开主题，使用通用英文百科的标准条目名（国内专有概念可用中文）。涉及比较时分别列出各方，不能把多个名字合成一个主题，保留原话给出的比较指标。为保护隐私，私人姓名、联系方式或用户链接均不纳入 entities。
 
 公开资料检索另填四个字段。field 填 health（医学、健康、食品安全）、space（天文航天）或 general（其他）。zh 填两三个空格分开的中文检索词，第一个是精确主题名，后面保留原话的年龄、剂量、金额等关键条件，方便查找直接回答问题的报道。en 填对应的两到四个英文检索词，subject 填核心主题的一个英文名词或短语，优先使用物质或疾病的标准名称，便于查专业目录。为保护个人隐私，搜索词和主题只包含公开事实，不含私人姓名、联系方式、用户链接或原始聊天内容；没有公开事实时这三个词填空字符串。
 
@@ -119,8 +119,7 @@ function compile(output: Reply, message: string, limits: Limits): Understanding 
   const leftOut = points.length >= limits.points && (output.more === true || output.points.length > limits.points);
   const notice = leftOut ? { notice: `说法比较多，只查了最要紧的 ${points.length} 点，别的还没有查。` } : {};
   if (points.every((p) => p.kind === "opinion" || p.kind === "private")) return { kind: "local", points: grounded, ...notice };
-  const multiple = points.filter(p => p.kind === "fact" || p.kind === "question").length > 1;
-  const plan = publicPlan({ ...output, entities: multiple ? output.entities ?? [] : [] }, queries);
+  const plan = publicPlan(output, queries);
   if (!plan) throw new InvalidPlanError("Missing public topics");
   const [head, ...tail] = queries;
   return { kind: "search", points: grounded, queries: [head || plan.zh || plan.en, ...tail], plan, ...notice };

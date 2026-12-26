@@ -19,7 +19,7 @@ export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[]
   const subject = topic(raw.subject);
   const en = topic(raw.en) || candidates.find(q => /^[a-z][a-z0-9 -]*$/i.test(q)) || subject;
   if (!zh && !en) return undefined;
-  const entities = [...new Set((raw.entities ?? []).map(topic).filter(q => q && q !== zh && q !== en))].slice(0, 3);
+  const entities = [...new Set((raw.entities?.length ? raw.entities : [subject]).map(topic).filter(q => /\p{L}/u.test(q)))].slice(0, 3);
   return { field, zh, en, subject, entities, [ready]: true };
 }
 
@@ -118,7 +118,10 @@ export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promi
   if (en) jobs.push(["英文百科", encyclopedia("en", en, signal)]);
   for (const name of plan.entities) {
     const zhName = /\p{Script=Han}/u.test(name);
-    jobs.push([zhName ? "中文百科" : "英文百科", encyclopedia(zhName ? "zh" : "en", name, signal).then(rows => rows.slice(0, 1))]);
+    // 标准条目名可直接寻址；和目录命中一样，只有实际读到正文才能用于判断。
+    const key = name.charAt(0).toUpperCase() + name.slice(1).replace(/ /g, "_");
+    const url = `https://${zhName ? "zh" : "en"}.wikipedia.org/wiki/${encodeURIComponent(key)}`;
+    jobs.push([zhName ? "中文百科" : "英文百科", Promise.resolve([{ title: name, url }])]);
   }
   const settled = await Promise.allSettled(jobs.map(([, task]) => task));
   signal.throwIfAborted();

@@ -33,7 +33,9 @@ export function relevantPassage(text: string, focus: string[]): string {
   const scores = sentences.map((s) => {
     let n = 0;
     for (const g of terms(s)) n += Math.min(2, wanted.get(g) ?? 0);
-    return n / Math.sqrt(s.length + 20);
+    // 比较和数量关系常在带数值的完整句里，单独的标题或表头不应挤掉它们。
+    const measurement = /\d/.test(s) && n >= 2;
+    return (measurement ? n * 1.6 : n) / Math.sqrt(s.length + 20);
   });
   const keep = new Set<number>();
   let used = 0;
