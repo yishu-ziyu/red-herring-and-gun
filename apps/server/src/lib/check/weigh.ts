@@ -1,4 +1,5 @@
 /** 第三步：只对着读到的正文判断，每个判断都要抄出原句。 */
+import { labelText } from "../../../../shared/domain/labels.js";
 import { currentSource } from "./scope.js";
 import { callJson } from "../providerRouter.js";
 import type { ExecutionBudget } from "../executionBudget.js";
@@ -72,8 +73,8 @@ const system = `有人收到一段话，想知道能不能信。你对着查到�
 - 材料复述了这个说法，不等于支持它。引文需要直接说明要查的关系，只有主题相关或描述了另一种现象时标 background。缺直接引文时补查词优先用解释这种关系的英文或中文短语。
 - “有关联”不等于“造成”，一项初步研究不等于已经证实。
 - 发布规定的机构、法规原文、做研究的机构，分量最重；引用它们的报道其次；没写出处的文章最轻。几页互相转载，只算一份。
-- 逐条核对适用地区和日期。已生效且仍适用的长期规定可以引用原始文件，写清条件。旧价格、试点、预告和其他年份的节日安排只能作背景。用户指定年份时直接引用当期安排。若问的是哪年首次实施或生效，应用原文的确切日期回答或纠正。不能借一份近期材料让其他旧资料也变成近期依据。
-- 没给地点时不能把某一地规定当成通用答案。涉及境内、境外、跨境或特定线路的限制，答案和直接引文都须保留适用范围。若原话断言或询问“全国都如此”，用同一时期一个确切的地方反例即可反驳。用一个完整短句点名例外所在地并说明并非全国都如此，地名和反例必须在同一条直接引文中。不能把“本市”改成“全国”，也不能把一个地方的执行期限写成所有人的截止时间。若只有地方材料，列为背景并补查。尽量引用同一处写有规定和适用范围的原句，避免断章取义。
+- 逐条核对适用地区和日期。已生效且仍适用的长期规定可以引用原始文件，写清条件。旧价格、试点、预告和其他年份的节日安排只能作背景。用户指定年份时直接引用当期安排。核对具体事件发生的年份时，只写所问事件的正确日期和动作，不要附带通过、公布等其他事件的日期。不能在理由里写仅由背景材料支持的事实。不能借一份近期材料让其他旧资料也变成近期依据。
+- 没给地点时不能把某一地规定当成通用答案。涉及境内、境外、跨境或特定线路的限制，答案和直接引文都须保留适用范围。若原话断言或询问“全国都如此”，仅选一条能证明同一时期确实存在例外的直接原句，不罗列多个地点。用一个完整短句点名例外所在地并说明并非全国都如此，地名和反例必须在同一条直接引文中。不能把“本市”改成“全国”，也不能把一个地方的执行期限写成所有人的截止时间。若只有地方材料，列为背景并补查。尽量引用同一处写有规定和适用范围的原句，避免断章取义。
 - 规定以最新的为准。拿旧事、旧图当成刚发生的事，这一点就不属实。
 - 没有材料直接回答，就是 unresolved。没搜到不等于假。
 - 标了“预测”的点还没发生，谁也证实不了：材料能说明它不可能，判 false；其余都判 unresolved。reason 和 advice 写谁预测了什么、有多大把握，不当成一定会发生。
@@ -98,6 +99,13 @@ next_queries：判成 unresolved 或 disputed 时，给 1 到 3 条换个找法�
 /** 模型有时漏掉句末的句号，几句话摆在一起就参差不齐。 */
 const sentence = (text = "") => { const t = text.trim(); return t && !/[。！？!?.…”）)]$/.test(t) ? `${t}。` : t; };
 
+/** 与页面一致，在逐句复核前去掉模型重复写的判断标签，保留全部事实和条件。 */
+function reasoning(point: Draft["points"][number]) {
+  const reason = sentence(point.reason);
+  const prefix = labelText(point.label) + "。";
+  return reason.startsWith(prefix) ? reason.slice(prefix.length).trim() : reason;
+}
+
 export async function weigh(message: string, points: Point[], pages: Page[], today: string, lostQuotes: string[], ctx: ExecutionBudget & { env: Record<string, string>; timeSensitive: boolean; gaps?: string[] }): Promise<Draft> {
   // S1 是 pages 的第一页，verify.ts 照这个编号找回网页。
   const pageTexts = pages.map((p, i) => `【S${i + 1}】${ctx.timeSensitive && !currentSource(p, today) ? "（满一年或没写日期）" : ""}${p.site}${p.date ? `，${p.date}` : ""}《${p.title}》\n${p.passage}`).join("\n\n");
@@ -108,6 +116,6 @@ export async function weigh(message: string, points: Point[], pages: Page[], tod
   });
   return {
     label: draft.label, twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [], topics: draft.topics ?? [],
-    points: (draft.points ?? []).map((p) => ({ ...p, reason: sentence(p.reason), missing: p.missing ?? "", harm: p.harm ?? "none", evidence: p.evidence ?? [] })),
+    points: (draft.points ?? []).map((p) => ({ ...p, reason: reasoning(p), missing: p.missing ?? "", harm: p.harm ?? "none", evidence: p.evidence ?? [] })),
   };
 }

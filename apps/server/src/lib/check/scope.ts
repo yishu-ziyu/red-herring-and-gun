@@ -7,6 +7,8 @@ export type SourceScope = {
   region: string;
   /** 该句本身能否证明已生效的长期规则或稳定事实。 */
   lasting: boolean;
+  /** 该引文直接否定全称说法的原文片段。 */
+  counter?: string;
 };
 
 export function currentSource(page: Evidence["page"], today: string) {
@@ -99,6 +101,10 @@ export function allRegions(text: string) {
   return /(?:全国|国内|全中国).{0,48}(?:所有|一律|全部|全都|都|一概|均|无一|统一|没有一个|没有任何)|(?:^|[，。：“；\s])(?:中国的?)?(?:每个|每一[个座]|所有|全部|任何)(?:城市|地区|省份|省市)|\b(?:all|every|no) (?:city|cities|states?|regions?)\b/i.test(text);
 }
 
+export function negatesUniversal(text: string) {
+  return /并非|并不|不全|不是所有|并无统一|有例外|存在例外|并没有全国|并未全部|^不是[，。]/.test(text);
+}
+
 /** 每条引文单独过关，近期材料不能替同一分点的旧材料证明时效。 */
 export function scopeGap(point: Point, item: Evidence, scope: SourceScope | undefined, today: string, original: string, fact: string, counter?: string) {
   if (!scopedPoint(point)) return "";
@@ -112,9 +118,11 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
     const universal = allRegions(point.quote) || (allRegions(point.claim) && allRegions(original));
     // 地方条文不能证明全国都如此，但明确标出地区的原句可以反驳“全国无一例外”。
     // 提问的引文一律标作“支持答案”。只允许用明确写出例外的否定回答反驳全称问题。
-    const negative = point.kind === "question" && /并非|并不|不全|不是所有|并无统一|有例外|存在例外|并没有全国|并未全部|^不是[，。]/.test(fact);
-    const exception = (item.stance === "refutes" || negative) && counter && counter.length >= 2 && quote.includes(counter)
-      && quote.includes(name) && fact.includes(name);
+    const negative = point.kind === "question" && negatesUniversal(fact);
+    const example = scope?.counter?.trim() || counter;
+    const localName = region.split(/(?<=[省市])/u).at(-1) ?? region;
+    const named = quote.includes(name) && (fact.includes(name) || (localName.length >= 3 && fact.includes(localName)));
+    const exception = (item.stance === "refutes" || negative) && named && example && example.length >= 2 && quote.includes(example);
     const matches = asked.includes(name) && (original.includes(name) || point.quote.includes(name));
     if (name.length < 2 || !(universal ? exception : matches)) {
       return "还缺适用于所问地区的依据，不能把一地的规则直接套用。";
@@ -126,7 +134,8 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
   if (currentSource(page, today)) return "";
   if (period.historic) return "";
-  if (!scope.lasting || temporary.test(quote) || changing.test(quote) || (!page.date && !/(?:19|20)\d{2}年(?:.{0,24}(?:施行|实施|生效|执行)|(?:\d{1,2}月)?(?:\d{1,2}日)?起)/.test(quote))) {
+  // 没有网页发布日期不等于条文未生效。复核仍须逐句确证长期有效，并在结果中标注日期不明。
+  if (!scope.lasting || temporary.test(quote) || changing.test(quote)) {
     return "还缺所问时段有效的资料，旧的临时安排或预告不能证明现在仍适用。";
   }
   return "";
