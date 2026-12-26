@@ -155,8 +155,13 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const summary = fromPoints(verdicts);
   const { label } = summary;
   const direct = verdicts.flatMap(v => v.evidence.filter(e => e.stance !== "background"));
-  const consistent = (label === draft.label || label === "answered") &&
-    verdicts.every(v => !v.point.main || !["unresolved", "disputed", "uncheckable"].includes(v.label));
+  // 整段标签由程序汇总。只要主要分点仍成立，就可保留独立复核通过的建议；有改判时只展示分点依据。
+  const consistent = direct.length > 0 && verdicts.every(v => {
+    if (!v.point.main) return true;
+    if (["unresolved", "disputed", "uncheckable", "opinion"].includes(v.label)) return false;
+    const proposed = drafted.get(v.point.id)?.label;
+    return v.label === "answered" ? proposed === "true" : proposed === v.label;
+  });
   const approved = (value: string, ok?: boolean) => consistent && ok && quantitiesMatch(value, direct) ? value : "";
   // 正文只使用核对过的分句，避免另写的整段摘要引入无出处的事实。
   const needs = verdicts.filter(v => v.point.main && v.label === "unresolved");
@@ -164,7 +169,7 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const queries = [...(review?.queries ?? []), ...draft.next_queries].map(q => q.trim()).filter(Boolean);
   return {
     ...summary,
-    twist: ["answered", "true", "mostly-true"].includes(label) ? "" : approved(draft.twist, review?.twist),
+    twist: label !== draft.label || ["answered", "true", "mostly-true"].includes(label) ? "" : approved(draft.twist, review?.twist),
     advice: approved(draft.advice, review?.advice),
     quotesFailed: lostQuotes.size > 0 && needs.length > 0,
     lostQuotes: [...lostQuotes],
