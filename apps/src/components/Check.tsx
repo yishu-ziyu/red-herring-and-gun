@@ -17,7 +17,7 @@ function interruption(snapshot: Snapshot, run?: Run) {
   if (run?.status === "cancelled") return WHY_STOPPED.cancelled;
   return { title: "没查完", detail: "这次核查中断了，还没有结论。" };
 }
-export function CheckPage({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
+export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot; run?: Run; reconnecting?: boolean }) {
   const points = pointsOf(snapshot);
   const verdict = verdictOf(snapshot);
   const over = !run || isOver(run.status);
@@ -41,6 +41,7 @@ export function CheckPage({ snapshot, run }: { snapshot: Snapshot; run?: Run }) 
         {snapshot.notice ? <p className="text-sm text-half">{snapshot.notice}</p> : null}
       </div>
       <div className="flex min-w-0 flex-col gap-8">
+        {reconnecting && !over ? <p role="status" className="text-sm text-half">进度连接中断，正在重试。这里显示的是上次收到的进度。</p> : null}
         {verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress snapshot={snapshot} points={points} run={run} />}
       </div>
     </main>
@@ -54,7 +55,6 @@ const stepOf = (snapshot: Snapshot): 0 | 1 | 2 => (snapshot.phase === "judging" 
 function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: PointView[]; run: Run }) {
   const [error, setError] = useState("");
   const read = openedPages(snapshot);
-  const seconds = useSeconds(run.createdAt);
   const step = stepOf(snapshot);
   const sites = [...new Set(read.map(siteOf))];
   const found = [points.length ? `要查 ${points.length} 点` : "", read.length ? `已打开 ${read.length} 个网页，来自${sites.slice(-3).join("、")}${sites.length > 3 ? "等" : ""}` : ""];
@@ -76,7 +76,7 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-[1_1_14rem]">
             <h1 className="text-lg font-semibold">{stopping ? "正在停止" : `正在查，第 ${step + 1} 步，共 3 步`}</h1>
-            <p className="mt-1 text-sm text-soft tabular-nums">已用 {seconds} 秒。{stopping ? "" : "离开这一页也会接着查，结果在“查过的”里。"}</p>
+            <p className="mt-1 text-sm text-soft tabular-nums">已用 <Seconds since={run.createdAt} /> 秒。{stopping ? "" : "离开这一页也会接着查，结果在“查过的”里。"}</p>
           </div>
           <Button disabled={stopping} onClick={stop}>停止</Button>
         </div>
@@ -126,7 +126,7 @@ function Opened({ title, pages, used }: { title: string; pages: ReturnType<typeo
   );
 }
 
-function useSeconds(since: number) {
+function Seconds({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);

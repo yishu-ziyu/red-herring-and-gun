@@ -29,7 +29,7 @@ const start = (what: { claim: string; images: string[] } | { again: string }) =>
 export const startCheck = (message: string, images: string[]) => start({ claim: message, images });
 /** 用那一次贴的原文和原图重新查。 */
 export const checkAgain = (runId: string) => start({ again: runId });
-export const loadRun = (id: string) => call<Run>(runPath(id));
+export const loadRun = (id: string, signal?: AbortSignal) => call<Run>(runPath(id), { signal });
 export const stopCheck = (id: string) => call(`${runPath(id)}/cancel`, { method: "POST" });
 export const deleteRun = (id: string) => call(runPath(id), { method: "DELETE" });
 export const loadHistory = () => call<{ investigations: HistoryRow[] }>("/api/investigations").then((r) => r.investigations);
@@ -40,9 +40,10 @@ export const loadShare = (id: string) => call<{ snapshot: Snapshot }>(`/api/shar
 let samples: Promise<Sample[]> | undefined;
 export const loadSamples = () => (samples ??= call<Sample[]>("/samples.json").catch(() => { samples = undefined; return []; }));
 
-/** 跟着看一次核查：先接上已有的进度，再收新的。断线由浏览器自动重连，从断的地方接着来。 */
-export function follow(run: Run, onChange: (change: Partial<Run>) => void, onLost: () => void): () => void {
+/** 跟着看一次核查：先接上已有的进度，再收新的。断线后由调用方重读快照和游标。 */
+export function follow(run: Run, onChange: (change: Partial<Run>) => void, onLost: () => void, onOpen: () => void): () => void {
   const source = new EventSource(`${runPath(run.runId)}/events?afterEvent=${run.lastEventSeq}`, { withCredentials: true });
+  source.onopen = onOpen;
   source.onmessage = (message) => {
     const event = JSON.parse(message.data) as { type: string; status?: RunStatus; terminal?: boolean; investigation?: Snapshot };
     if (event.type === "investigation_snapshot") onChange({ snapshot: event.investigation });
@@ -51,6 +52,6 @@ export function follow(run: Run, onChange: (change: Partial<Run>) => void, onLos
       if (event.terminal) source.close();
     }
   };
-  source.onerror = () => { if (source.readyState === EventSource.CLOSED) onLost(); };
-  return () => source.close();
+  source.onerror = () => { source.close(); onLost(); };
+  return () => { source.onerror = source.onmessage = source.onopen = null; source.close(); };
 }
