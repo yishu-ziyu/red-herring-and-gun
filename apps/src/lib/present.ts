@@ -28,7 +28,7 @@ export function dayOf(value: string | number | undefined): string {
 export const openedPages = (snapshot: Snapshot): InvestigationSource[] => snapshot.sources.filter((source) => source.material !== "user-intake");
 
 export type Quote = { text: string; around: string; role: "support" | "contradict" | "background"; source: InvestigationSource; href: string };
-export type PointView = { id: string; n: number; claim: string; span: { start: number; end: number } | null; label: LabelKey | null; reason: string; missing: string; harmful: boolean; quotes: Quote[] };
+export type PointView = { id: string; n: number; claim: string; span: { start: number; end: number } | null; label: LabelKey | null; reason: string; missing: string; harmful: boolean; calculation?: InvestigationClaim["calculation"]; quotes: Quote[] };
 
 const labelOf = (row: { label?: string; judgment: InvestigationClaim["judgment"] }): LabelKey | null =>
   isLabelKey(row.label) ? row.label : row.judgment ? judgmentToLabel(row.judgment) : null;
@@ -43,7 +43,7 @@ export function pointsOf(snapshot: Snapshot): PointView[] {
   const sources = new Map(snapshot.sources.map((source) => [source.id, source]));
   return snapshot.claims.map((claim, i) => ({
     id: claim.id, n: i + 1, claim: claim.text, span: claim.originalSpan ?? null, label: labelOf(claim), reason: claim.reason ?? "",
-    harmful: claim.harm !== undefined,
+    harmful: claim.harm !== undefined, calculation: claim.calculation,
     missing: claim.gaps.find((gap) => gap.status === "open")?.description ?? "",
     quotes: claim.evidence.flatMap((link): Quote[] => {
       const source = sources.get(link.sourceId);
@@ -68,7 +68,7 @@ function eachPoint(snapshot: Snapshot): string {
 
 /** 查不清的时候，着急的人也要知道下一步。 */
 const NEXT_STEP: Partial<Record<LabelKey, string>> = {
-  unresolved: "先不转发，也不急着照做。要紧的话，直接问管这件事的部门。",
+  unresolved: "如果有原始通知、出处或更具体的条件，可以补上再查。",
   disputed: "先不照做，也不转发，等说法一致了再说。",
 };
 
@@ -144,6 +144,6 @@ export const WHY_STOPPED: Record<InterruptionReason, { title: string; detail: st
   "model-unavailable": { title: "没查成", detail: "这次没能从模型取得可用的回答。原话已保留，不扣核查次数，可以稍后重试。" },
   "invalid-plan": { title: "没能整理出核查要点", detail: "这次没能从原话生成可靠的检索词。原话已保留，不扣核查次数，可以重试。" },
   "server-error": { title: "核查中断", detail: "处理这次核查时出了错。原话已保留，不扣核查次数，可以重试。" },
-  "material-unreadable": { title: "没读出来", detail: "图片看不清，或者链接要登录才能打开。把里面的文字直接贴进来再试，这次不算次数。" },
+  "material-unreadable": { title: "没读出来", detail: "没有读到可核查的内容。可以直接粘贴原文，或换一张清晰的截图。这次不扣次数。" },
   restarted: { title: "没查完", detail: "服务刚重启，还没有结论。这次不算次数，再查一次就好。" },
 };

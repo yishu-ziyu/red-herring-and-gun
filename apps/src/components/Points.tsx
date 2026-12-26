@@ -74,7 +74,13 @@ export function Point({ point, alone }: { point: PointView; alone: boolean }) {
           {point.label ? <span data-point-label className={cx("mt-0.5 shrink-0 text-sm", TONE_TEXT[toneOf(point.label)])}>{labelText(point.label)}</span> : null}
         </h3>
       )}
-      {point.reason && (!alone || !groups.length) ? <p className={cx("text-base", !alone && "mt-2 text-soft")}>{point.reason}</p> : null}
+      {point.calculation ? (
+        <div data-calculation className="mt-2 space-y-1">
+          <p className="font-semibold tabular-nums">{point.calculation.equation}</p>
+          {point.calculation.basis !== point.calculation.equation ? <p className="text-sm text-soft">{point.calculation.basis}</p> : null}
+        </div>
+      ) : null}
+      {!point.calculation && point.reason && (!alone || !groups.length) ? <p className={cx("text-base", !alone && "mt-2 text-soft")}>{point.reason}</p> : null}
       {groups.length ? (
         <ul className={cx("flex flex-col gap-4", alone ? "[&>li:first-child]:border-0 [&>li:first-child]:pt-0" : "mt-4")}>
           {groups.map((group) => <FromPage key={`${group[0]!.source.id}-${group[0]!.role}`} quotes={group} />)}
@@ -84,12 +90,12 @@ export function Point({ point, alone }: { point: PointView; alone: boolean }) {
         <button type="button" className="min-h-11 text-sm text-ink underline decoration-edge underline-offset-4 hover:decoration-ink" onClick={() => setAll(true)}>再看 {point.quotes.length - SHOWN} 句原文</button>
       ) : null}
       {alone && groups.length > 0 && point.reason ? (
-        <details className="mt-2 text-sm text-soft">
-          <summary className="flex min-h-11 items-center gap-1 hover:text-brand group">判断理由<ChevronDown className="size-4 group-open:rotate-180" aria-hidden /></summary>
+        <details className="group mt-2 text-sm text-soft">
+          <summary className="flex min-h-11 items-center gap-1 hover:text-brand">判断理由<ChevronDown className="size-4 group-open:rotate-180" aria-hidden /></summary>
           <p className="pb-2 text-base text-ink">{point.reason}</p>
         </details>
       ) : null}
-      {point.missing && point.label !== "true" ? <p className="mt-2 text-sm text-soft">还差：{point.missing}</p> : null}
+      {point.missing && point.label !== "true" && (!alone || point.missing.length > 62) ? <p className="mt-2 text-sm text-soft">{point.missing}</p> : null}
     </li>
   );
 }
