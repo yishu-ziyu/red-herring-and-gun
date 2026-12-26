@@ -63,6 +63,10 @@ async function timedFetch(url: string | URL, init: RequestInit, env: Env, label:
 async function fetchJson(label: string, url: string | URL, init: RequestInit, env: Env, signal: AbortSignal) {
   const response = await timedFetch(url, { ...init, signal }, env, label);
   const data: any = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (response.ok && (!data || typeof data !== "object" || Array.isArray(data))) {
+    throw new Error(`${label} 未返回有效的 JSON 对象`);
+  }
   return { response, data };
 }
 
@@ -83,7 +87,8 @@ function httpFailMessage(name: string, response: Response, data: unknown): strin
   return `${name} 调用失败：HTTP ${response.status}${detail ? ` ${detail}` : ""}`;
 }
 
-function mapProviderSources(items: any[]): SearchSource[] {
+function mapProviderSources(items: unknown): SearchSource[] {
+  if (!Array.isArray(items)) throw new Error("搜索响应缺少结果列表");
   const out: SearchSource[] = [];
   for (let index = 0; index < items.length && out.length < 8; index += 1) {
     const source = items[index];
@@ -167,7 +172,7 @@ function throwIfMiniMaxSearchFailed(data: unknown): void {
 }
 
 function mcpSearchRows(data: unknown): unknown[] {
-  if (!data || typeof data !== "object") return [];
+  if (!data || typeof data !== "object") throw new Error("阶跃 Step Plan 未返回有效 JSON");
   const rec = data as Record<string, unknown>;
   if (rec.error && typeof rec.error === "object") {
     const message = String((rec.error as { message?: unknown }).message ?? "MCP error");
@@ -189,7 +194,8 @@ function mcpSearchRows(data: unknown): unknown[] {
     if (Array.isArray(rows)) return rows;
   }
   const content = result.content;
-  if (!Array.isArray(content)) return [];
+  if (!Array.isArray(content)) throw new Error("阶跃 Step Plan 缺少搜索内容");
+  if (!content.length) return [];
   for (const block of content) {
     if (!block || typeof block !== "object") continue;
     const text = "text" in block ? String((block as { text: unknown }).text ?? "") : "";
@@ -201,7 +207,7 @@ function mcpSearchRows(data: unknown): unknown[] {
       // 非 JSON 文本块
     }
   }
-  return [];
+  throw new Error("阶跃 Step Plan 缺少有效的搜索结果列表");
 }
 
 function parseAnySearchMarkdownResults(text: string) {
@@ -252,9 +258,8 @@ const provider360: SearchProvider = {
       data?.data?.results ||
       data?.data?.list ||
       data?.result ||
-      data?.data ||
-      [];
-    return mapProviderSources(Array.isArray(rawItems) ? rawItems : []);
+      data?.data;
+    return mapProviderSources(rawItems);
   },
 };
 
@@ -291,11 +296,13 @@ const providerAnySearch: SearchProvider = {
     if (data?.error) {
       throw new Error(`AnySearch 调用失败：${data.error?.message || JSON.stringify(data.error)}`);
     }
+    if (!Array.isArray(data?.result?.content)) throw new Error("AnySearch 缺少搜索内容");
     const text = String(
       data?.result?.content?.find?.((item: any) => item?.type === "text")?.text ||
       data?.result?.content?.[0]?.text ||
       ""
     );
+    if (data.result.isError === true) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
     // 限流和额度用完时，它照样回 200，只在正文里写一句话；不当成“没有结果”。
     if (!text.includes("### 1.") && /rate.?limit|quota|api key/i.test(text)) throw new Error(`AnySearch 调用失败：${text.slice(0, 120)}`);
     return mapProviderSources(parseAnySearchMarkdownResults(text));
@@ -337,9 +344,8 @@ const providerMetaso: SearchProvider = {
       data?.data?.items ||
       data?.data?.list ||
       data?.data?.webpages ||
-      data?.webpages ||
-      [];
-    return mapProviderSources(Array.isArray(rawItems) ? rawItems : []);
+      data?.webpages;
+    return mapProviderSources(rawItems);
   },
 };
 
@@ -366,7 +372,7 @@ const providerTavily: SearchProvider = {
     if (!response.ok) {
       throw new Error(`Tavily Search 调用失败：${data?.error || data?.message || response.statusText}`);
     }
-    return mapProviderSources(Array.isArray(data?.results) ? data.results : []);
+    return mapProviderSources(data?.results);
   },
 };
 
@@ -390,7 +396,7 @@ const providerExa: SearchProvider = {
     if (!response.ok) {
       throw new Error(`Exa Search 调用失败：${data?.error?.message || data?.error || data?.message || response.statusText}`);
     }
-    return mapProviderSources(Array.isArray(data?.results) ? data.results : []);
+    return mapProviderSources(data?.results);
   },
 };
 
@@ -409,8 +415,7 @@ const providerMiniMax: SearchProvider = {
     }, env, signal);
     if (!response.ok) throw new Error(httpFailMessage("MiniMax", response, data));
     throwIfMiniMaxSearchFailed(data);
-    const organic = Array.isArray(data?.organic) ? data.organic : [];
-    return mapProviderSources(organic);
+    return mapProviderSources(data?.organic);
   },
 };
 
