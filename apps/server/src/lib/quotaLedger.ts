@@ -13,7 +13,7 @@ import {
   shanghaiDayKey,
 } from "../../../shared/quota.js";
 import type { GuestIdentity } from "./guestIdentity.js";
-import { readQuotaFile, writeQuotaFile } from "./quotaFile.js";
+import { readQuotaFile, tryWriteQuotaFile } from "./quotaFile.js";
 import type { RunOutcome } from "./run/outcome.js";
 
 type QuotaKind = "check" | "share";
@@ -68,12 +68,14 @@ type BucketRows = Array<[string, Bucket]>;
 /** 键名已经写在线上的 quota.json 里，不能改：guests、guestsByIp 是核查，shareGuests、shareIps 是分享。 */
 type QuotaFile = { guests?: BucketRows; guestsByIp?: BucketRows; shareGuests?: BucketRows; shareIps?: BucketRows };
 
+let dirty = false;
 let activeDay = shanghaiDayKey();
 
 function rollDay() {
   const day = shanghaiDayKey();
   if (day === activeDay) return;
   for (const { guests, ips } of Object.values(buckets)) {
+    if (guests.size || ips.size) dirty = true;
     guests.clear();
     ips.clear();
   }
@@ -93,7 +95,10 @@ function todayUsage(): QuotaFile {
 {
   const restored = readQuotaFile<QuotaFile>();
   const restore = (map: Map<string, Bucket>, rows: BucketRows | undefined) => {
-    for (const [key, b] of rows ?? []) if (b.day === activeDay) map.set(key, { ...b, inflight: 0 });
+    for (const [key, b] of rows ?? []) {
+      if (b.day !== activeDay || b.inflight) dirty = true;
+      if (b.day === activeDay) map.set(key, { ...b, inflight: 0 });
+    }
   };
   if (restored) {
     restore(buckets.check.guests, restored.guests);
@@ -105,7 +110,7 @@ function todayUsage(): QuotaFile {
 
 export const saveQuota = (): void => {
   rollDay();
-  writeQuotaFile(todayUsage());
+  if (dirty && tryWriteQuotaFile(todayUsage())) dirty = false;
 };
 
 function bucketsFor(identity: GuestIdentity, kind: QuotaKind) {
@@ -115,7 +120,10 @@ function bucketsFor(identity: GuestIdentity, kind: QuotaKind) {
   const guest = guests.get(identity.id) ?? { day, used: 0, inflight: 0 };
   const ip = ips.get(identity.ipKey) ?? { day, used: 0, inflight: 0 };
   // 核查用量还记在访客 cookie 里：只合并本人的内存与 cookie 计数；IP 聚合用量只用于 IP 限额，不能计入个人额度。
-  if (kind === "check" && identity.cookieUse?.day === day) guest.used = Math.max(guest.used, identity.cookieUse.used);
+  if (kind === "check" && identity.cookieUse?.day === day && identity.cookieUse.used > guest.used) {
+    guest.used = identity.cookieUse.used;
+    dirty = true;
+  }
   guests.set(identity.id, guest);
   ips.set(identity.ipKey, ip);
   return { day, guest, ip };
@@ -144,9 +152,11 @@ export function reserveQuota(identity: GuestIdentity, kind: QuotaKind): Reservat
   const { guest, ip } = bucketsFor(identity, kind);
   const limits = LIMITS[kind]();
   if (guest.used + guest.inflight >= limits.guest || ip.used + ip.inflight >= limits.ip) return null;
+  dirty = true;
   guest.inflight += 1;
   ip.inflight += 1;
   const finish = (used: boolean) => {
+    if (guest.day === activeDay) dirty = true;
     for (const bucket of [guest, ip]) {
       bucket.inflight -= 1;
       if (used) bucket.used += 1;
