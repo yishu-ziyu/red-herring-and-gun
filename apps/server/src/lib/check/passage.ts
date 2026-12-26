@@ -13,9 +13,13 @@ export function splitSentences(text: string): string[] {
   return text.split(/(?<=[。！？!?；;\n])/).map((s) => s.trim()).filter((s) => s.length > 1);
 }
 
+/** 仅用于排序。英文单复数常有一个 s 的差别，不能因此漏掉正文中的条件。 */
+export const searchWord = (word: string) => word.replace(/^([a-z]{4,}[^siu])s$/, "$1");
+
 export function relevantPassage(text: string, focus: string[], previous = ""): string {
   if (text.length <= MAX_CHARS) return previous ? "" : text;
   const words = (s: string) => new Set((s.toLowerCase().match(/[a-z]{2,}|\d+(?:\.\d+)?/g) ?? [])
+    .map(searchWord)
     .filter(w => !previous || !/^(of|in|the|on|an|to|and|or|are|is|for|at|from|www|com|https|site|gov|org|which|what|how)$/.test(w)));
   // 英文按整词匹配，中文正文沿用原来的双字评分（包括数字、单位和缩写）。
   const english = focus.some((f) => /[a-z]{2,}/i.test(f)) && (text.match(/[a-z]/gi)?.length ?? 0) > text.length / 2;
