@@ -162,6 +162,7 @@ async function readStream(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let format: "json" | "sse" | undefined;
   let text = "";
   let thinking = "";
   let blockType = "";
@@ -172,8 +173,14 @@ async function readStream(
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      buffer += decoder.decode(value, { stream: !done });
+      // 套餐代理可能忽略 stream，按首个非空白字符识别完整 JSON。
+      if (!format && buffer.trimStart()) format = buffer.trimStart().startsWith("{") ? "json" : "sse";
+      if (format !== "sse") {
+        if (done) break;
+        continue;
+      }
+      if (done) buffer += "\n";
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() ?? "";
       for (const line of lines) {
@@ -191,6 +198,7 @@ async function readStream(
         } catch {
           continue;
         }
+        if (!event) continue;
         if (event.type === "content_block_start") {
           blockType = typeof event.content_block?.type === "string" ? event.content_block.type : "";
         }
@@ -224,11 +232,12 @@ async function readStream(
         }
         if (event.type === "message_stop") sawMessageStop = true;
       }
+      if (done) break;
     }
   } finally {
     reader.releaseLock();
   }
-  const rawTail = (buffer + decoder.decode()).trim();
+  const rawTail = buffer.trim();
   if (!text && !thinking && rawTail) {
     text = textOf(rawTail);
     thinking = thinkingOf(rawTail);
