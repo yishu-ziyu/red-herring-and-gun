@@ -4,7 +4,7 @@ import type { Harm } from "../../../../shared/investigation/harm.js";
 export type PointKind = "fact" | "question" | "forecast" | "opinion" | "private";
 
 /** 一段话里读者会单独相信或不信的一点。quote 是原话里连续的一段字。 */
-export type Point = { id: string; quote: string; claim: string; kind: PointKind; main: boolean; timeSensitive?: boolean };
+export type Point = { id: string; quote: string; claim: string; kind: PointKind; main: boolean; timeSensitive?: boolean; caution?: Harm };
 
 type Points = { points: [Point, ...Point[]]; notice?: string };
 export type Understanding =

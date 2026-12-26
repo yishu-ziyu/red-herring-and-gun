@@ -13,6 +13,7 @@ import { combineRounds, fromPoints, verdictWithoutSearch, verifyDraft } from "./
 import { toSnapshot, type CheckState } from "./snapshot.js";
 import type { Page, Verdict } from "./types.js";
 import { publicPlan } from "../search/publicSearch.js";
+import { agedBasis } from "./review.js";
 import { understand } from "./understand.js";
 import { weigh } from "./weigh.js";
 
@@ -41,7 +42,10 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     return snapshot;
   };
   const timeLeft = () => (input.deadlineMs ?? Infinity) - Date.now();
-  const finish = (verdict: Verdict): CheckResult => ({ outcome: "completed", snapshot: publish({ phase: "complete", verdict }) });
+  const finish = (verdict: Verdict): CheckResult => {
+    const basis = agedBasis(verdict.points, today()) ?? "";
+    return { outcome: "completed", snapshot: publish({ phase: "complete", verdict, notice: `${state.notice ?? ""}${basis}` }) };
+  };
   const keep = (page: Page) => {
     if (linkedPages.some(p => p.url === page.url) || state.pages.some(p => p.url === page.url)) return;
     page.materialId = recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title, retrievedAt: page.retrievedAt, foundBy: page.foundBy } });
@@ -96,7 +100,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     budget.signal?.throwIfAborted();
     note("weigh", draft);
     publish({ activity: "review" });
-    const result = await verifyDraft(toSearch, pages, draft, { ...budget, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
+    const result = await verifyDraft(toSearch, pages, draft, { ...budget, original: message, today: date, timeSensitive: plan.timeSensitive, allowShortening: plan.field !== "health", record: note });
     if (!local.size) return result;
     const byId = new Map(result.points.map(row => [row.point.id, row]));
     const combined = points.map(p => local.get(p.id) ?? byId.get(p.id)!);

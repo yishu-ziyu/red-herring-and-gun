@@ -9,6 +9,7 @@ type Topics = {
   timeSensitive: boolean;
   topic: string;
   phrase?: string;
+  years: readonly string[];
 };
 
 const ready = Symbol("validated public topics");
@@ -46,7 +47,9 @@ export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[]
   const phrase = phrases.sort((a, b) => weight(b) - weight(a))[0];
   const keywords = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!).slice(0, 5);
   for (const word of [key, phrase]) if (word && !keywords.includes(word)) keywords.push(word);
-  return { field, zh, en, subject, entities, topic: key, phrase, keywords, timeSensitive: !!raw.timeSensitive, [ready]: true };
+  // 只取已经清洗过的公开检索词里的年份，不把原话拼进搜索请求。
+  const years = [...new Set([zh, ...candidates].join(" ").match(/(?<!\d)(?:19|20)\d{2}(?=年|\s|$)/g) ?? [])].slice(0, 3);
+  return { field, zh, en, subject, entities, topic: key, phrase, years, keywords, timeSensitive: !!raw.timeSensitive, [ready]: true };
 }
 
 type Link = SearchSource;
@@ -139,6 +142,14 @@ export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promi
     const [first, second] = plan.keywords;
     // 长查询容易被地名和发布日期主导。先检索业务名及其短词，再加入完整条件。
     const newsQueries = new Set([plan.topic, zh]);
+    if (plan.years.length > 1) {
+      // 跨年比较在原有五次查询内给每年留一个位置，不能只检索第一个年份。
+      const subject = [plan.topic, ...zh.split(" "), ...plan.keywords].find(word => /^\p{Script=Han}{2,16}$/u.test(word));
+      if (subject) for (const y of plan.years) newsQueries.add(y + "年 " + subject);
+    } else if (plan.years.length) {
+      const terms = zh.split(" ").filter(term => /\p{Script=Han}{2}/u.test(term));
+      if (terms.length > 1) newsQueries.add([terms[0], terms.at(-1), plan.years[0]].join(" "));
+    }
     if (!plan.timeSensitive && first && plan.keywords[2]) newsQueries.add(first + " " + plan.keywords[2]);
     if (plan.timeSensitive) {
       if (plan.phrase) newsQueries.add(plan.phrase);

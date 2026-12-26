@@ -26,9 +26,15 @@ const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
   }
 };
 
+/** 主要的点都站得住，铺垫却查实是错的，就把错的那点也算进来。否则“电笔一亮说明漏电，会电死人”只剩后半句，会判成大体属实。 */
+function headline(points: PointVerdict[]): PointVerdict[] {
+  const upheld = points.filter(p => p.point.main).every(p => TRUEISH.has(p.label));
+  return points.filter(p => p.point.main || (upheld && p.point.kind === "fact" && p.label === "false"));
+}
+
 /** 整段的标签由各点推出。只有一点时就是那一点的标签。 */
 function wholeFrom(points: PointVerdict[]): LabelKey {
-  const main = points.filter((p) => p.point.main);
+  const main = headline(points);
   const labels = new Set((main.length ? main : points).map((p) => p.label));
   if (labels.size === 1) return [...labels][0]!;
   if (labels.has("unresolved") || labels.has("uncheckable")) return "unresolved";
@@ -45,12 +51,28 @@ const UNSETTLED_ANSWER = "现有资料还不足以判断。";
 type Source = { page: Page; match: ReturnType<typeof quoteMatcher> };
 type DraftPoint = Draft["points"][number];
 
+/** 年度通知常把年份写在“现将…安排通知如下”，分项只写月日。只扩到同一正文的短连续原文。 */
+function withScheduleYear(source: Source, quote: string, point: Point) {
+  if (!/\d{1,2}月\d{1,2}日/.test(quote) || /(?:19|20)\d{2}年/.test(quote)) return quote;
+  const text = source.page.text;
+  const start = text.indexOf(quote);
+  if (start < 1) return quote;
+  const lead = text.slice(Math.max(0, start - 180), start);
+  const heading = [...lead.matchAll(/现将((?:19|20)\d{2})年[^。；\n]{1,66}(?:安排|通知|事项)如下[：:。]/g)].at(-1);
+  if (!heading || !point.claim.includes(heading[1])) return quote;
+  const between = lead.slice(heading.index! + heading[0].length);
+  if (/(?:19|20)\d{2}年|去年|明年|往年|原定|更正|取消|另附|编者按/.test(between)) return quote;
+  const span = lead.slice(heading.index) + quote;
+  return source.match(span, point.claim) === span ? span : quote;
+}
+
 /** 模型抄来的句子，只留下在网页里逐字找得到的。差一个“未”字意思就反了，所以不拿相近的句子顶替。source 形如 S1，是 pages 的第几页。 */
 function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
     const source = pages[Number(/^(?:【|\[)?S(\d+)(?:】|\])?$/i.exec(item.source.trim())?.[1] ?? 0) - 1];
-    const quote = source?.match(item.quote, point.claim);
+    const located = source?.match(item.quote, point.claim);
+    const quote = source && located ? withScheduleYear(source, located, point) : located;
     if (!quote && item.quote?.trim()) lost.push(item.quote.trim());
     if (!source || !quote || evidence.some((e) => e.quote === quote)) continue;
     // 草稿偶尔漏标方向。先保留候选，后面的独立复核决定它能否用来判定。
@@ -72,24 +94,33 @@ function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source
   return evidence;
 }
 
+/** 只在原话确实提议了动作时保留预警。风险不作为真假或证据有效性的依据。 */
+function actionRisk(point: Point, draft?: DraftPoint) {
+  if (point.kind !== "fact") return;
+  if (point.caution) return point.caution;
+  const act = draft?.act?.trim();
+  if (!draft || draft.harm === "none" || !act || act === "无") return;
+  if (draft.label === "false" || (act.length >= 2 && point.quote.includes(act))) return draft.harm;
+}
+
 /** 一点的判断：模型的标签有原句撑着才算数，否则退回查不清。 */
 function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): PointVerdict {
   if (point.kind === "opinion" || point.kind === "private") return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
   const evidence = realQuotes(point, drafted, pages, lost);
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
   const missing = drafted?.missing ?? "";
-  if (!drafted || !evidence.length) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
+  const harm = actionRisk(point, drafted);
+  if (!drafted || !evidence.length) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing, harm };
   if (point.kind === "question" && drafted.label !== "unresolved" && drafted.label !== "disputed") {
     return { point, label: "answered", evidence, reason: drafted.reason, missing };
   }
-  const harm = drafted.label === "false" && drafted.harm !== "none" ? { harm: drafted.harm } : {};
-  return { point, label: drafted.label, evidence, reason: drafted.reason, missing, ...harm };
+  return { point, label: drafted.label, evidence, reason: drafted.reason, missing, harm };
 }
 
 /** 只有可复核的分点可以进入摘要。补查不能用一份整段草稿覆盖已核实的其他点。 */
 export function fromPoints(points: PointVerdict[]): Verdict {
   const label = wholeFrom(points);
-  const main = points.filter(p => p.point.main);
+  const main = headline(points);
   const confirmed = main.filter(p => !["unresolved", "disputed", "uncheckable", "opinion"].includes(p.label));
   const facts = [...new Set(confirmed.map(p => p.reason).filter(Boolean))];
   const open = main.filter(p => p.label === "unresolved");
@@ -103,10 +134,11 @@ export function fromPoints(points: PointVerdict[]): Verdict {
   return { label, points, answer, twist: "", advice: "", nextQueries: [], quotesFailed: false, lostQuotes: [] };
 }
 
+const WEIGHT: LabelKey[] = ["true", "mostly-true", "exaggerated", "false"];
+
 function uncertain(row: PointVerdict) {
   row.label = "unresolved";
   row.reason = row.evidence.length ? "这段原文只能提供背景，还不能证明这一点。" : "没找到能直接核实这一点的原句。";
-  delete row.harm;
   row.evidence = row.evidence.map(e => ({ ...e, stance: "background" }));
 }
 
@@ -126,13 +158,22 @@ export function combineRounds(first: Verdict, next: Verdict): Verdict {
       const evidence = [...b.evidence, ...a.evidence].sort((x, y) => y.page.date.localeCompare(x.page.date)).filter(e => !seen.has(e.quote) && seen.add(e.quote));
       return { ...b, evidence, missing: b.missing || a.missing };
     }
-    if (a.label !== b.label && !(TRUEISH.has(a.label) && TRUEISH.has(b.label))) {
+    // “大意没错”和“说重了”、“说重了”和“不属实”只差分量，以资料更全的后一次为准。
+    const near = (x: PointVerdict, y: PointVerdict) => Math.abs(WEIGHT.indexOf(x.label) - WEIGHT.indexOf(y.label)) === 1 &&
+      WEIGHT.includes(x.label) && WEIGHT.includes(y.label);
+    if (a.label !== b.label && !near(a, b)) {
       const conflict = { ...b, evidence: [...a.evidence, ...b.evidence], missing: "两次核查的结论不同，需要更直接的原始资料" };
       uncertain(conflict);
       return conflict;
     }
     return b;
   });
+  // 同一分点补查后可能只剩背景，也可能核实原话是安全的。只在仍有疑问或已判错时合并风险。
+  for (const row of selected) {
+    if (TRUEISH.has(row.label) || row.point.kind !== "fact") continue;
+    const same = (v: Verdict) => v.points.find(p => p.point.id === row.point.id && p.point.quote === row.point.quote);
+    row.harm ??= same(first)?.harm ?? same(next)?.harm;
+  }
   if (selected.every((v, i) => v === next.points[i])) return next;
   if (selected.every((v, i) => v === first.points[i])) return first;
   return { ...fromPoints(selected), nextQueries: next.nextQueries.length ? next.nextQueries : first.nextQueries };
@@ -154,6 +195,8 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const review = await reviewEvidence(verdicts, draft, ctx);
   for (const row of verdicts) {
     if (row.label === "unresolved" || !backed(row.label, row.evidence)) uncertain(row);
+    if (TRUEISH.has(row.label)) delete row.harm;
+    if (row.harm && row.label === "unresolved") row.reason = "还不能确认这项做法安全，先别照做。";
     if (row.label === "unresolved" && !row.missing) row.missing = "能直接回答这个问题的公开资料";
   }
   const summary = fromPoints(verdicts);
@@ -161,6 +204,7 @@ export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, 
   const direct = verdicts.flatMap(v => v.evidence.filter(e => e.stance !== "background"));
   // 整段标签由程序汇总。只要主要分点仍成立，就可保留独立复核通过的建议；有改判时只展示分点依据。
   const consistent = direct.length > 0 && verdicts.every(v => {
+    if (v.harm && v.label !== "false") return false;
     if (!v.point.main) return true;
     if (["unresolved", "disputed", "uncheckable", "opinion"].includes(v.label)) return false;
     const proposed = drafted.get(v.point.id)?.label;

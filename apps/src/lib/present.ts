@@ -77,7 +77,7 @@ export function verdictOf(snapshot: Snapshot): VerdictView | null {
   const stop = doNotFollow(snapshot);
   return {
     label, headline: stop?.headline ?? labelText(label), danger: stop?.why ?? "", whole: [stop ? labelText(label) : "", eachPoint(snapshot)].filter(Boolean).join("："), tone: stop ? "no" : toneOf(label), harmful: stop !== null,
-    answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice || (NEXT_STEP[label] ?? ""),
+    answer: answer.startsWith(`${labelText(label)}。`) ? answer.slice(labelText(label).length + 1).trim() : answer, twist: conclusion.twist ?? "", advice: conclusion.advice || (stop ? "" : NEXT_STEP[label] ?? ""),
   };
 }
 
@@ -105,7 +105,7 @@ export function replyText(snapshot: Snapshot, shareUrl = ""): string {
     .flatMap((point) => point.quotes)
     .find((q) => q.role === direction && q.source.material !== "user-intake");
   return [
-    verdict.label === "answered" ? "" : verdict.harmful ? `我查了一下，这段话别照做，${doNotFollow(snapshot)!.why}。` : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
+    verdict.harmful ? `别照做，${verdict.danger}。` : verdict.label === "answered" ? "" : `我查了一下，这段话${SPOKEN[verdict.label]}。`,
     verdict.answer,
     quote ? `${siteOf(quote.source)}原文：“${quote.text}”\n${quote.source.url}` : "",
     shareUrl ? `完整的核对过程：${shareUrl}` : "",

@@ -23,6 +23,8 @@ const schema = {
           claim: { type: "string" },
           kind: { type: "string", enum: ["fact", "question", "forecast", "opinion", "private"] },
           main: { type: "boolean" },
+          action: { type: "string" },
+          risk: { type: "string", enum: ["body", "money", "none"] },
           timeSensitive: { type: "boolean" },
         },
         required: ["quote", "claim", "kind", "main"],
@@ -50,6 +52,7 @@ timeSensitive：每个 point 单独判断，涉及现行政策、价格、班次
 points：check 时提取原话里的问题或说法，1 到 ${limits.points} 个。
 - 一般规定与具体适用范围分别有不同的依据，应拆成两点。若两项是相反命题，各有主语和谓语，不能因为主题相同就合成一点。若原文并列两项，最后问“两句都对吗”，也要保留两项分别核实，不能只查能否同时成立。同一指代与条件随每项保留。单一选择题或比较题保持问句，不把自己的答案写成原话主张。同一问题的正反问法、问题后引述的候选答案，查一个事实就能同时回答时合成一点，避免重复或相互矛盾。
 - “千万别买”“转给家人”这类劝告不单列。但叫人用偏方、停药、不打针、不去医院、转钱、填账号这类做法一定要查：算 fact，claim 写成“这么做有用”或“这么做没事”。同一件事的理由和做法合成一点。
+- action 和 risk 独立于真假。仅当原话建议或许可读者采取可能直接伤身或损失钱财的具体做法时，在 action 中从本点 quote 逐字摘出该做法，包含否定词，risk 为 body 或 money。例如擅自用药或停药、用偏方处理伤病、危险操作、继续吃疑似变质食物、把钱转给陌生人。长转发要逐条标，不因不确定真假而省略。只提到风险、提问知识、正当劝阻或按专业指导行事均填 none，action 留空。
 - quote：从原话里逐字抄一段连续的字，能让人一眼看出说的是哪儿。
 - claim：离开原话也能看懂的完整说法。补上原话能看出的人、地方、时间，原话没写日期时不要加日期或“最近”；保留“都、一定、已经证实”这类轻重词；原话没说“一律、全部、都、必须”，就不要加上。说的是规定、标准时，写规定本身是什么，不改成“每个人都要这样”。
 - kind：question 是可以用公开资料回答的具体问题，claim 保留问句和未知量，不预填答案；fact 是能查的事实；forecast 是还没发生的事；opinion 是评价、猜别人的动机，没有真假；private 是没有公开记录、外人查不到的事（没写明是哪里、是谁的身边事也算）。
@@ -64,7 +67,7 @@ more：除了列出来的，还有别的能查、读者会信的说法没列进�
 queries：3 到 ${limits.queries} 条搜索词，合起来要覆盖每个 fact、question 点。像人在搜索框里打的那样短，不带预设答案。
 - 至少一条去找能拍板的一方：发布规定的机构、法规原文、做研究的机构。
 - 至少一条去找有没有人已经核实过。
-- 说的是具体事件时，写上地点、时间。
+- 说的是具体事件时，写上地点、时间。涉及历史的特定事件时，zh 把地点、对象和当时的动作拆成独立短词，搜索当年的通告及报道，避免只查到后来恢复或变更的消息。
 - 没有 fact、question 或 forecast 点就给空数组。`;
 
 /** 抄来的话在原话里的那一段。不管标点，因为模型常漏标点；网页引文要一字不差，用 shared/investigation/quote。 */
@@ -108,7 +111,7 @@ function isTimeSensitive(message: string, suggested: boolean, date: string) {
 
 export class InvalidPlanError extends Error {}
 
-type Reply = Partial<PublicPlan> & { intent: "clarify" | "check"; question?: string; timeSensitive?: boolean; points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean; timeSensitive?: boolean }>; more?: boolean; queries: string[] };
+type Reply = Partial<PublicPlan> & { intent: "clarify" | "check"; question?: string; timeSensitive?: boolean; points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean; timeSensitive?: boolean; action?: string; risk?: "body" | "money" | "none" }>; more?: boolean; queries: string[] };
 
 export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Understanding> {
   const quick = clarificationFor(message);
@@ -157,7 +160,10 @@ function compile(output: Reply, message: string, limits: Limits, today: string):
       ? claim.replace(/[。.]$/, "") + "？" : claim;
     const timeSensitive = isTimeSensitive(quote + " " + claim,
       raw.timeSensitive === true || (output.points.length === 1 && output.timeSensitive === true), today);
-    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind, main: raw.main, timeSensitive });
+    const action = raw.action?.trim();
+    const caution = kind === "fact" && raw.risk && raw.risk !== "none" && action && action.length >= 2 && quote.includes(action)
+      ? raw.risk : undefined;
+    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind, main: raw.main, timeSensitive, caution });
   }
   const [first, ...rest] = points;
   if (!first) throw new InvalidPlanError("Check requires a point");
