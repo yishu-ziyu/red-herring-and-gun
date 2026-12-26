@@ -73,6 +73,13 @@ async function run() {
   const label = await text("[data-label]");
   const answer = await text("[data-answer]");
   record("one of the 9 labels and one sentence of fact", (LABELS.includes(label) || label === "别照做") && answer.length > 0 && answer.length <= 80, `${label}｜${answer}`);
+  for (const point of await page.locator("[data-point]").all()) {
+    const more = point.getByRole("button", { name: /^再看\s*\d+\s*句原文$/ });
+    if (await more.isVisible()) {
+      await more.click();
+      await more.waitFor({ state: "hidden", timeout: 3000 });
+    }
+  }
   const quotes = await page.locator("[data-quote]").evaluateAll((rows) => rows.map((row) => ({ role: row.dataset.role, text: row.textContent ?? "", href: row.closest("li")?.querySelector("a[href]")?.href ?? "" })));
   const key = await page.locator("[data-label]").getAttribute("data-label");
   const cited = (role) => quotes.some((q) => q.role === role && q.text.length > 6 && /^https?:/.test(q.href));
