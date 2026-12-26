@@ -48,6 +48,7 @@ function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], 
     });
   }
   const exact = new Set(entities.map(name => name.toLowerCase()));
+  for (const hit of byUrl.values()) if (exact.has(hit.title.toLowerCase())) hit.score += 0.5;
   const perSite = new Map<string, number>();
   return [...byUrl.values()].sort((a, b) => b.score - a.score).filter((hit) => {
     const host = hostOf(hit.url);
