@@ -26,13 +26,16 @@ type InvestigationRequest = { runId: string; message: string; images: string[] }
 export async function runInvestigation(deps: InvestigationRunDeps, request: InvestigationRequest): Promise<void> {
   const { runs } = deps;
   const { runId } = request;
-  const ending = await execute(deps, request);
   try {
+    const ending = await execute(deps, request);
     runs.end(runId, ending);
   } catch (error) {
     console.error(`[run] result could not be published runId=${runId}`, error);
-    try { runs.end(runId, { outcome: "server-error", message: ending.message, snapshot: ending.snapshot }); }
-    catch (storageError) { console.error(`[run] failure could not be persisted runId=${runId}`, storageError); }
+    try { runs.end(runId, { outcome: "server-error", message: request.message }); }
+    catch (storageError) {
+      console.error(`[run] failure could not be persisted runId=${runId}`, storageError);
+      runs.abandon(runId);
+    }
   }
 }
 
@@ -49,6 +52,7 @@ async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, requ
   let { message } = request;
   const cancelled = runs.signalFor(runId);
   try {
+    cancelled?.throwIfAborted();
     const recorder = createRunRecorder(runId);
     recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim: message }) });
     runs.begin(runId);

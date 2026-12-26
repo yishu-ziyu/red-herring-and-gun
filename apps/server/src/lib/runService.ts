@@ -17,7 +17,7 @@ export function hashRunInput(message: string, extras: unknown): string {
 
 /** 没跑完的最后一帧：已经读到的网页都留着，没判断完的点标成中断。 */
 function interrupted(last: InvestigationSnapshot | undefined, message: string, reason: InterruptionReason | undefined): InvestigationSnapshot {
-  const base = last ?? { schemaVersion: 1 as const, originalClaim: message, claims: [], sources: [] };
+  const base = last && last.phase !== "complete" && !last.conclusion ? last : { schemaVersion: 1 as const, originalClaim: message, claims: [], sources: [] };
   return {
     ...base,
     phase: "interrupted",
@@ -32,12 +32,11 @@ export type RunService = ReturnType<typeof createRunService>;
 export function createRunService(store: RunStore) {
   const active = new Map<string, AbortController>();
   const reservations = new Map<string, Reservation>();
-  const endingOutcomes = new Map<string, RunOutcome>();
   const subscribers = new Map<string, Set<(event: Record<string, unknown>) => void>>();
 
-  function commit(runId: string, input: CommitRunInput) {
+  function commit(runId: string, input: CommitRunInput, outcome?: RunOutcome) {
     const result = store.commit(runId, input);
-    if (isOver(result.run.status)) ended(runId);
+    if (isOver(result.run.status)) ended(runId, outcome);
     for (const event of result.events) {
       for (const listener of [...(subscribers.get(runId) ?? [])]) {
         try { listener(event); } catch { subscribers.get(runId)?.delete(listener); }
@@ -47,11 +46,11 @@ export function createRunService(store: RunStore) {
   }
 
   /** The only place a run's quota is settled: when it actually ends, by the outcome it ended with. */
-  function ended(runId: string) {
+  function ended(runId: string, outcome?: RunOutcome) {
     const reservation = reservations.get(runId);
-    const outcome = endingOutcomes.get(runId);
     if (reservation && !outcome) console.error(`[quota] run 没有结局就结束了，按服务端失败退还 runId=${runId}`);
-    reservation?.settle(outcome ?? "server-error");
+    try { reservation?.settle(outcome ?? "server-error"); }
+    catch (error) { console.error(`[quota] settlement failed runId=${runId}`, error); }
     reservations.delete(runId);
     const controller = active.get(runId);
     active.delete(runId);
@@ -63,24 +62,24 @@ export function createRunService(store: RunStore) {
     findExisting: store.findByIdempotencyKey,
     /** A created run owns the reservation; any other result returns it. */
     start({ reservation, ...input }: StartRunInput): StartRunResult {
-      const existingResult = (run: RunRecord): StartRunResult => {
-        reservation.release();
-        return input.inputHash === run.inputHash ? { kind: "existing", run } : { kind: "conflict", existing: run };
-      };
-      const find = () => input.clientRequestId ? store.findByIdempotencyKey(input.ownerHash ?? null, input.clientRequestId) : null;
-      const existing = find();
-      if (existing) return existingResult(existing);
-      const runId = randomUUID();
+      let transferred = false;
       try {
-        const run = store.create({ ...input, runId, caseId: runId.slice(0, 8), now: Date.now() });
-        active.set(runId, new AbortController());
+        const runId = randomUUID();
+        const controller = new AbortController();
+        let run: RunRecord;
+        try {
+          run = store.create({ ...input, runId, caseId: runId.slice(0, 8), now: Date.now() });
+        } catch (error) {
+          const existing = input.clientRequestId && store.findByIdempotencyKey(input.ownerHash ?? null, input.clientRequestId);
+          if (!existing) throw error;
+          return input.inputHash === existing.inputHash ? { kind: "existing", run: existing } : { kind: "conflict", existing };
+        }
+        active.set(runId, controller);
         reservations.set(runId, reservation);
+        transferred = true;
         return { kind: "created", run };
-      } catch (error) {
-        const raced = find();
-        if (raced) return existingResult(raced);
-        reservation.release();
-        throw error;
+      } finally {
+        if (!transferred) reservation.release();
       }
     },
     /** 开始执行。查到哪一步由快照的 phase 说，不记在 status 里。 */
@@ -97,7 +96,7 @@ export function createRunService(store: RunStore) {
     },
     /** In-progress snapshots only; a run's last snapshot is published by end. */
     emitSnapshot(runId: string, snapshot: InvestigationSnapshot): void {
-      if (!active.has(runId) || snapshot.phase === "complete" || snapshot.phase === "interrupted") return;
+      if (active.get(runId)?.signal.aborted !== false || snapshot.conclusion || snapshot.phase === "complete" || snapshot.phase === "interrupted") return;
       commit(runId, { snapshot, events: [snapshotEvent(snapshot)] });
     },
     /**
@@ -114,19 +113,19 @@ export function createRunService(store: RunStore) {
       if (status === "completed") {
         if (!ending.snapshot) throw new Error("Final result has no recorded investigation");
         snapshot = validateInvestigationSnapshot(ending.snapshot);
+        if (snapshot.phase !== "complete" || !snapshot.conclusion) throw new Error("Missing final conclusion");
         createRunRecorder(runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
       } else {
-        snapshot = interrupted(ending.snapshot ?? current.snapshot ?? undefined, ending.message, status === "cancelled" ? "cancelled" : ending.reason);
+        snapshot = interrupted(current.snapshot ?? undefined, ending.message, status === "cancelled" ? "cancelled" : ending.reason);
       }
-      endingOutcomes.set(runId, outcome);
-      try {
-        commit(runId, {
-          status, snapshot, publication: status === "completed" ? "final" : "partial",
-          events: [snapshotEvent(snapshot), { type: "run_state", status, terminal: true }],
-        });
-      } finally {
-        endingOutcomes.delete(runId);
-      }
+      commit(runId, {
+        status, snapshot, publication: status === "completed" ? "final" : "partial",
+        events: [snapshotEvent(snapshot), { type: "run_state", status, terminal: true }],
+      }, outcome);
+    },
+    /** 两次写入都失败时，持久状态留给重启恢复，先退还进程内的占位。 */
+    abandon(runId: string) {
+      ended(runId, "server-error");
     },
     get: store.get,
     getInput: store.getInput,
