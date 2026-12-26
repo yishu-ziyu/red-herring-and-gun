@@ -274,7 +274,7 @@ async function exerciseInputs(items) {
     watchErrors(tab);
     try {
       while (queue.length) {
-        const { ix, input = "", image, width, labels, answer, proof, sameQuote, exclude, count, exact, local, question } = queue.shift();
+        const { ix, input = "", image, width, labels, answer, proof, sameQuote, sourceTitles, excludeSourceTitles, exclude, count, exact, local, question } = queue.shift();
         const file = `${out}/case-${ix}`;
         try {
           if (!labels?.length || (!input && !image)) throw new Error("Provide a real input and expected outcomes");
@@ -325,6 +325,10 @@ async function exerciseInputs(items) {
           if (!matches(heading, answer) || (exact && heading !== exact) || exclude?.some(pattern => new RegExp(pattern, "iu").test(heading))) problems.push("answer");
           if (!traceable || !grounded || !matches(cites.map(e => e.quote).join("\n"), proof)
             || (sameQuote && !cites.some(e => matches(e.quote, sameQuote)))) problems.push("evidence");
+          // 只查用来支持或反驳的来源。搜索到正确文章、最后引用另一篇时也要能发现。
+          const titles = s.sources.filter(src => cites.some(e => e.sourceId === src.id)).map(src => src.title);
+          if (sourceTitles?.some(pattern => !titles.some(title => matches(title, [pattern])))) problems.push("missing source title");
+          if (excludeSourceTitles?.some(pattern => titles.some(title => matches(title, [pattern])))) problems.push("unexpected source title");
           if (await tab.evaluate(() => document.documentElement.scrollWidth > innerWidth)) problems.push("overflow");
           if (s.conclusion ? heading !== s.conclusion.directAnswer : await tab.locator("[data-verdict]").count()) problems.push("rendering");
           writeFileSync(file + ".json", JSON.stringify({ input, runId, seconds, label, body, problems, snapshot: s }, null, 2));
