@@ -97,9 +97,11 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
   });
   const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
   const label = wholeLabel(verdicts, draftedLabel, draft);
-  // 总结和建议属于原标签，改判后只使用核对过的主要分点。
-  const keepWords = label === draft.label;
   const main = verdicts.some((v) => v.point.main) ? verdicts.filter((v) => v.point.main) : verdicts;
+  // 总结和建议靠的是各点的判断。整段换了标签、各点都没变，话照用；有一点被改判，才只用核对过的分点。
+  // 预测和看法没法证实，模型没当真的写，就不算改判。
+  const stands = (v: PointVerdict) => (v.point.kind === "fact" ? draftedLabel(v) === v.label : !TRUEISH.has(draftedLabel(v) ?? "unresolved"));
+  const keepWords = label === draft.label || (label !== "unresolved" && main.every(stands));
   const reasons = main.filter((v) => v.label === label || label === "partly-true").map((v) => v.reason.trim()).filter(Boolean);
   const fallback = label === "unresolved" ? UNSETTLED_ANSWER : [...new Set(reasons)].join("") || `这段话${labelText(label)}。`;
   const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
