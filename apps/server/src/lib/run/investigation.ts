@@ -54,7 +54,7 @@ async function execute({ env, runs, totalTimeoutMs }: InvestigationRunDeps, requ
   try {
     cancelled?.throwIfAborted();
     const recorder = createRunRecorder(runId);
-    recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim: message }) });
+    // run_inputs 已随任务原子写入，原图重查直接读取它。
     runs.begin(runId);
     const snapshot = await withExecutionBudget(async (signal) => {
       const read = await readInput(message, images, { env, signal, deadlineMs });
