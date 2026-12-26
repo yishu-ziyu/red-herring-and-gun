@@ -1,0 +1,40 @@
+name: Build web and API
+on:
+  pull_request:
+    branches: [main, rebuild, 'wins/**']
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.1
+          cache: npm
+          cache-dependency-path: |
+            apps/package-lock.json
+            apps/server/package-lock.json
+      - name: Install pinned dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          npm --prefix server ci --no-audit --no-fund
+      - name: Compile client and server
+        run: |
+          npm run build
+          npm --prefix server run build
+      - name: Check command-line entry points
+        run: |
+          node --check scripts/dev.mjs
+          node --check scripts/e2e/golden-path.mjs
+          node --check scripts/eval/run.mjs
