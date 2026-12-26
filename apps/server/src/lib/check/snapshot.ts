@@ -15,7 +15,7 @@ import type { InvestigationClaim, InvestigationPhase, InvestigationSnapshot, Inv
 import type { Evidence, Page, Point, Verdict } from "./types.js";
 
 /** 核查方法的版本。改了判断规则就加一：旧规则的结果不再直接拿来回答同一段话。 */
-export const CHECK_METHOD = 26;
+export const CHECK_METHOD = 27;
 
 export type CheckState = {
   message: string;

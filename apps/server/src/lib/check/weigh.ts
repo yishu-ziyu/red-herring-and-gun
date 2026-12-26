@@ -100,10 +100,17 @@ next_queries：判成 unresolved 或 disputed 时，给 1 到 3 条换个找法�
 const sentence = (text = "") => { const t = text.trim(); return t && !/[。！？!?.…”）)]$/.test(t) ? `${t}。` : t; };
 
 /** 与页面一致，在逐句复核前去掉模型重复写的判断标签，保留全部事实和条件。 */
-function reasoning(point: Draft["points"][number]) {
+function reasoning(point: Draft["points"][number], original?: Point) {
   const reason = sentence(point.reason);
   const prefix = labelText(point.label) + "。";
-  return reason.startsWith(prefix) ? reason.slice(prefix.length).trim() : reason;
+  const text = reason.startsWith(prefix) ? reason.slice(prefix.length).trim() : reason;
+  // “于某年施行，不是某年”末尾只重复用户说错的年份。只把完整纠正句送审，避免让原文证明错误数字。
+  const denial = /[，；。]而?(?:不是|并非)(?:在|于)?((?:19|20)\d{2}年)。$/.exec(text);
+  if (point.label === "false" && original?.kind === "fact" && !original.caution && point.harm === "none" && denial && original.quote.includes(denial[1])) {
+    const core = text.slice(0, denial.index);
+    if (!core.includes(denial[1]) && /(?:19|20)\d{2}年[^。；]{0,24}(?:施行|实施|生效|颁布|发布|开通|成立)$/.test(core)) return core + "。";
+  }
+  return text;
 }
 
 export async function weigh(message: string, points: Point[], pages: Page[], today: string, lostQuotes: string[], ctx: ExecutionBudget & { env: Record<string, string>; timeSensitive: boolean; gaps?: string[] }): Promise<Draft> {
@@ -116,6 +123,6 @@ export async function weigh(message: string, points: Point[], pages: Page[], tod
   });
   return {
     label: draft.label, twist: sentence(draft.twist), advice: sentence(draft.advice), next_queries: draft.next_queries ?? [], topics: draft.topics ?? [],
-    points: (draft.points ?? []).map((p) => ({ ...p, reason: reasoning(p), missing: p.missing ?? "", harm: p.harm ?? "none", evidence: p.evidence ?? [] })),
+    points: (draft.points ?? []).map((p) => ({ ...p, reason: reasoning(p, points.find(point => point.id === p.id)), missing: p.missing ?? "", harm: p.harm ?? "none", evidence: p.evidence ?? [] })),
   };
 }

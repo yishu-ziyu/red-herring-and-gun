@@ -45,12 +45,28 @@ const UNSETTLED_ANSWER = "现有资料还不足以判断。";
 type Source = { page: Page; match: ReturnType<typeof quoteMatcher> };
 type DraftPoint = Draft["points"][number];
 
+/** 年度通知常把年份写在“现将…安排通知如下”，分项只写月日。只扩到同一正文的短连续原文。 */
+function withScheduleYear(source: Source, quote: string, point: Point) {
+  if (!/\d{1,2}月\d{1,2}日/.test(quote) || /(?:19|20)\d{2}年/.test(quote)) return quote;
+  const text = source.page.text;
+  const start = text.indexOf(quote);
+  if (start < 1) return quote;
+  const lead = text.slice(Math.max(0, start - 180), start);
+  const heading = [...lead.matchAll(/现将((?:19|20)\d{2})年[^。；\n]{1,66}(?:安排|通知|事项)如下[：:。]/g)].at(-1);
+  if (!heading || !point.claim.includes(heading[1])) return quote;
+  const between = lead.slice(heading.index! + heading[0].length);
+  if (/(?:19|20)\d{2}年|去年|明年|往年|原定|更正|取消|另附|编者按/.test(between)) return quote;
+  const span = lead.slice(heading.index) + quote;
+  return source.match(span, point.claim) === span ? span : quote;
+}
+
 /** 模型抄来的句子，只留下在网页里逐字找得到的。差一个“未”字意思就反了，所以不拿相近的句子顶替。source 形如 S1，是 pages 的第几页。 */
 function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
     const source = pages[Number(/^(?:【|\[)?S(\d+)(?:】|\])?$/i.exec(item.source.trim())?.[1] ?? 0) - 1];
-    const quote = source?.match(item.quote, point.claim);
+    const located = source?.match(item.quote, point.claim);
+    const quote = source && located ? withScheduleYear(source, located, point) : located;
     if (!quote && item.quote?.trim()) lost.push(item.quote.trim());
     if (!source || !quote || evidence.some((e) => e.quote === quote)) continue;
     // 草稿偶尔漏标方向。先保留候选，后面的独立复核决定它能否用来判定。
