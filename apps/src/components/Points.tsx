@@ -5,7 +5,13 @@ import { dayOf, siteOf, TONE_TEXT, toneOf, type PointView, type Quote } from "@/
 import { cx } from "./ui";
 
 const ROLE = { support: "支持", contradict: "反驳", background: "背景" } as const;
-const ROLE_TEXT = { support: "text-yes", contradict: "text-no", background: "text-soft" } as const;
+const ROLE_BADGE = {
+  support: "role-badge role-badge-support",
+  contradict: "role-badge role-badge-contradict",
+  background: "role-badge role-badge-background",
+} as const;
+const ROLE_DOT = { support: "bg-yes", contradict: "bg-no", background: "bg-soft/60" } as const;
+const ROLE_LINE = { support: "border-yes/35", contradict: "border-no/35", background: "border-line" } as const;
 const SHOWN = 2;
 
 /** 同一篇网页里、同一个方向的几句合成一组，来源只写一遍。 */
@@ -24,15 +30,15 @@ function Excerpt({ quote }: { quote: Quote }) {
   const at = around.indexOf(text);
   const canExpand = at >= 0 && around.length > text.length;
   return (
-    <div className="mt-3 border-l-2 border-line pl-4">
+    <div className={cx("mt-3 border-l-2 pl-4", ROLE_LINE[role])}>
       <blockquote data-quote data-role={role} className="text-base whitespace-pre-line text-soft">
         {wide ? around.slice(0, at) : "“"}
-        {wide ? <mark className="bg-brand/10 font-medium text-ink">{text}</mark> : <span className="text-ink">{text}</span>}
+        {wide ? <mark className="rounded-[4px] bg-brand/10 px-0.5 font-medium text-ink">{text}</mark> : <span className="text-ink">{text}</span>}
         {wide ? around.slice(at + text.length) : "”"}
       </blockquote>
       {canExpand ? (
-        <button type="button" aria-expanded={wide} className="inline-flex min-h-11 items-center gap-1 text-sm text-soft hover:text-brand" onClick={() => setWide(!wide)}>
-          {wide ? "只看这句" : "看前后文"}<ChevronDown className={cx("size-4", wide && "rotate-180")} aria-hidden />
+        <button type="button" aria-expanded={wide} className="inline-flex min-h-11 items-center gap-1 text-sm text-soft transition-colors duration-150 hover:text-brand" onClick={() => setWide(!wide)}>
+          {wide ? "只看这句" : "看前后文"}<ChevronDown className={cx("size-4 transition-transform duration-180", wide && "rotate-180")} aria-hidden />
         </button>
       ) : null}
     </div>
@@ -50,12 +56,15 @@ function FromPage({ quotes }: { quotes: Quote[] }) {
       <div className="flex items-start gap-3">
         <Globe2 className="mt-1 size-5 shrink-0 text-soft" strokeWidth={1.6} aria-hidden />
         <div className="min-w-0 flex-1">
-          <a href={href} target="_blank" rel="noreferrer" className="block min-h-11 hover:text-brand">
-            <span className="font-semibold">{title}<ArrowUpRight className="ml-1 inline size-4 align-text-top" aria-hidden /></span>
-            <span className="mt-1 block text-sm text-soft">{[publisher !== title ? publisher : "", day].filter(Boolean).join(" · ")}</span>
+          <a href={href} target="_blank" rel="noreferrer" className="group block min-h-11 transition-colors duration-150 hover:text-brand">
+            <span className="font-semibold">{title}<ArrowUpRight className="arrow-nudge ml-1 inline size-4 align-text-top" aria-hidden /></span>
+            <span className="mt-1 block text-sm text-soft tabular-nums">{[publisher !== title ? publisher : "", day].filter(Boolean).join(" · ")}</span>
           </a>
         </div>
-        <span className={cx("mt-0.5 shrink-0 text-sm font-semibold", ROLE_TEXT[role])}>{ROLE[role]}</span>
+        <span className={cx("mt-0.5 shrink-0", ROLE_BADGE[role])}>
+          <span aria-hidden className={cx("size-1.5 rounded-full", ROLE_DOT[role])} />
+          {ROLE[role]}
+        </span>
       </div>
       {quotes.map((quote, i) => <Excerpt key={`${i}-${quote.text}`} quote={quote} />)}
     </li>

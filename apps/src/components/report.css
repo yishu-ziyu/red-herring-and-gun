@@ -39,15 +39,18 @@
 }
 
 .report .report-actions button {
-  padding-inline: 0.875rem;
+  padding-inline: 1rem;
   border-radius: 999px;
-  background: transparent;
+  corner-shape: round;
   font-size: var(--text-sm);
 }
 
+.report .report-actions button:has(> svg:first-child) {
+  padding-inline-start: 0.75rem;
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .report .report-ref:hover,
-  .report .report-actions button:enabled:hover {
+  .report .report-ref:hover {
     border-color: var(--color-edge);
     color: var(--color-brand);
   }

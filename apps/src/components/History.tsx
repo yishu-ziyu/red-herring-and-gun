@@ -59,12 +59,12 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
       aria-label="查过的"
       onClose={() => { if (!dialog.current?.open) onClose(); }}
       onClick={(event) => { if (event.target === dialog.current) onClose(); }}
-      className="m-0 ml-auto h-dvh max-h-none w-full max-w-[420px] bg-paper shadow-2xl text-ink open:animate-arrive"
+      className="drawer-panel m-0 ml-auto h-dvh max-h-none w-full max-w-[420px] bg-paper text-ink"
     >
       <div className="flex min-h-full flex-col px-4 pb-8 sm:px-6">
-        <div className="sticky top-0 flex h-16 items-center justify-between bg-paper">
+        <div className="sticky top-0 flex h-16 items-center justify-between border-b border-line/70 bg-paper/95 backdrop-blur-xs">
           <h2 className="text-lg font-semibold">查过的</h2>
-          <button type="button" aria-label="关闭" onClick={onClose} className="-mr-2 grid size-11 place-items-center rounded-[10px] hover:bg-ink/5"><X className="size-5" aria-hidden /></button>
+          <button type="button" aria-label="关闭" onClick={onClose} className="btn-tactile btn-quiet corner-smooth -mr-2 grid size-11 place-items-center rounded-[10px]"><X className="size-5" aria-hidden /></button>
         </div>
         {error ? <Problem>{error}</Problem> : null}
         {!rows && !error ? <p role="status" className="text-sm text-soft">正在读取记录…</p> : null}
@@ -78,7 +78,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
                 className="min-w-0 flex-1 py-5 hover:text-brand"
               >
                 <span className="mb-1 line-clamp-2 text-base font-medium">{messageOf(row.claim)}</span>
-                <span className="text-sm text-soft">
+                <span className="text-sm text-soft tabular-nums">
                   {row.label && row.status === "completed" ? <b className={cx("mr-2", TONE_TEXT[row.warning ? "no" : toneOf(row.label)])}>{row.warning || labelText(row.label)}</b> : null}
                   {[STATE(row), dayOf(row.createdAt)].filter(Boolean).join(" · ")}
                 </span>
@@ -86,7 +86,7 @@ export function History({ open, onClose }: { open: boolean; onClose: () => void 
               {removing === row.runId ? <span role="status" className="mt-4 text-sm text-soft">正在删除</span> : asking === row.runId ? (
                 <button type="button" autoFocus onBlur={() => setAsking("")} onClick={() => void remove(row)} className="mt-2 min-h-11 shrink-0 px-3 text-sm font-semibold text-no underline underline-offset-4">确认删除</button>
               ) : isOver(row.status) ? (
-                <button type="button" disabled={Boolean(removing)} aria-label={`删除：${Array.from(messageOf(row.claim)).slice(0, 20).join("")}`} onClick={() => setAsking(row.runId)} className="mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] text-soft hover:bg-ink/5 hover:text-no">
+                <button type="button" disabled={Boolean(removing)} aria-label={`删除：${Array.from(messageOf(row.claim)).slice(0, 20).join("")}`} onClick={() => setAsking(row.runId)} className="btn-tactile btn-quiet corner-smooth mt-2 grid size-11 shrink-0 place-items-center rounded-[10px] hover:text-no!">
                   <Trash2 className="size-4" aria-hidden />
                 </button>
               ) : null}

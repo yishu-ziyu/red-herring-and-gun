@@ -43,8 +43,8 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
         <Message text={text} points={points} />
         {run && over && !clarify ? <EditMessage run={run} /> : null}
         {snapshot.sources.filter(source => source.material === "user-intake").map(source => (
-          <details key={source.id} className="text-sm text-soft">
-            <summary className="flex min-h-11 items-center gap-2">你贴的原文<ChevronDown className="size-4" aria-hidden /></summary>
+          <details key={source.id} className="group/intake text-sm text-soft">
+            <summary className="flex min-h-11 items-center gap-2">你贴的原文<ChevronDown className="size-4 transition-transform duration-180 group-open/intake:rotate-180" aria-hidden /></summary>
             <a href={source.url} target="_blank" rel="noreferrer" className="block py-2 text-ink underline underline-offset-4">{source.title}</a>
             {source.excerpt ? <p className="mb-2 whitespace-pre-line">{source.excerpt}</p> : null}
             <p>这篇文章是核查对象，判断依据另列在下方。</p>
@@ -71,9 +71,10 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
 
 function EditMessage({ run }: { run: Run }) {
   const { busy } = useDraft();
-  return <Button look={run.status === "clarify" ? "dark" : "quiet"} className="self-start" disabled={busy} onClick={() => {
+  const clarify = run.status === "clarify";
+  return <Button look={clarify ? "dark" : "quiet"} className={cx("self-start", !clarify && "-ms-3 px-3")} disabled={busy} onClick={() => {
     if (editRun(run)) navigate({ view: "home" });
-  }}>{run.status === "clarify" ? "补充原话" : "编辑后再查"}</Button>;
+  }}>{clarify ? "补充原话" : "编辑后再查"}</Button>;
 }
 
 function stageName(snapshot: Snapshot) {
@@ -121,7 +122,7 @@ function Progress({ snapshot, points, run }: { snapshot: Snapshot; points: Point
           <Collapsible.Root className="mt-2">
             <Collapsible.Trigger data-progress-sources className="group flex min-h-11 items-center gap-2 text-sm text-soft hover:text-ink">
               已打开 {read.length} 个网页
-              <ChevronDown className="size-4 shrink-0 group-data-[state=open]:rotate-180" aria-hidden />
+              <ChevronDown className="size-4 shrink-0 transition-transform duration-180 group-data-[state=open]:rotate-180" aria-hidden />
             </Collapsible.Trigger>
             <Collapsible.Content><PageList pages={read} /></Collapsible.Content>
           </Collapsible.Root>
@@ -161,7 +162,7 @@ function Opened({ title, pages, used, defaultOpen, quiet, preview }: {
         quiet ? "min-h-11 text-sm text-soft hover:text-ink" : "min-h-12 justify-between gap-3 text-base",
       )}>
         {title}
-        <ChevronDown className={cx(quiet ? "size-4" : "size-5", "shrink-0 text-soft transition-transform group-open/opened:rotate-180")} aria-hidden />
+        <ChevronDown className={cx(quiet ? "size-4" : "size-5", "shrink-0 text-soft transition-transform duration-180 group-open/opened:rotate-180")} aria-hidden />
       </summary>
       <div className={quiet ? "mt-1 text-ink" : undefined}>
         <PageList pages={pages} used={used} preview={preview} />
@@ -293,15 +294,15 @@ function Actions({ snapshot, run }: { snapshot: Snapshot; run?: Run }) {
   };
   return (
     <div className="mt-6 flex flex-col gap-3">
-      <div className="report-actions flex flex-wrap gap-2" aria-live="polite">
+      <div className="report-actions flex flex-wrap gap-2.5" aria-live="polite">
         <Button look="plain" onClick={() => copy("reply", reply)} data-copy-reply>
-          {done === "reply" ? <Tick className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-          {done === "reply" ? "已复制回复" : "复制回复"}
+          {done === "reply" ? <Tick className="size-4 text-yes" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+          <span className="label-stable" data-reserve="复制回复">{done === "reply" ? "已复制" : "复制回复"}</span>
         </Button>
         {run ? (
-          <Button onClick={share} disabled={busy} data-share>
-            {done === "link" ? <Tick className="size-4" aria-hidden /> : <Link2 className="size-4" aria-hidden />}
-            {done === "link" ? "已复制链接" : busy ? "生成链接中" : "分享结果"}
+          <Button look="plain" onClick={share} disabled={busy} data-share>
+            {done === "link" ? <Tick className="size-4 text-yes" aria-hidden /> : <Link2 className="size-4" aria-hidden />}
+            <span className="label-stable" data-reserve="分享结果">{done === "link" ? "已复制" : busy ? "生成中…" : "分享结果"}</span>
           </Button>
         ) : null}
       </div>

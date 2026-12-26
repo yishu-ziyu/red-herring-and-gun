@@ -68,7 +68,7 @@ export function Home() {
       <p className="mt-3 text-base text-soft">贴一段消息、链接或截图，逐条核对说法，找到原文出处。</p>
 
       <form
-        className="mt-6 rounded-2xl border border-edge bg-card p-3 shadow-[0_5px_22px_#39271508] transition-colors focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/6 sm:p-4"
+        className="surface-composer corner-smooth mt-6 rounded-[20px] p-3 sm:p-3.5"
         onSubmit={(event) => { event.preventDefault(); void start(); }}
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => { event.preventDefault(); add(event.dataTransfer.files); }}
@@ -96,22 +96,22 @@ export function Home() {
           <ul className="mt-2 flex flex-wrap gap-2">
             {previews.map((url, i) => (
               <li key={url} className="relative">
-                <img src={url} alt={`第 ${i + 1} 张图`} className="size-20 rounded-[10px] border border-line object-cover" />
-                <button type="button" aria-label={`去掉第 ${i + 1} 张图`} disabled={busy} onClick={() => updateDraft({ images: images.filter((_, n) => n !== i) })} className="absolute -top-2 -right-2 grid size-11 place-items-center">
-                  <span className="grid size-6 place-items-center rounded-full bg-ink text-white"><X className="size-4" aria-hidden /></span>
+                <img src={url} alt={`第 ${i + 1} 张图`} className="corner-smooth size-20 rounded-[10px] object-cover ring-1 ring-inset ring-black/10" />
+                <button type="button" aria-label={`去掉第 ${i + 1} 张图`} disabled={busy} onClick={() => updateDraft({ images: images.filter((_, n) => n !== i) })} className="btn-tactile absolute -top-2 -right-2 grid size-11 place-items-center">
+                  <span className="grid size-6 place-items-center rounded-full bg-ink text-white shadow-sm"><X className="size-3.5" aria-hidden /></span>
                 </button>
               </li>
             ))}
           </ul>
         ) : null}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <Button look="quiet" className="-ml-1 px-2!" onClick={() => picker.current?.click()} disabled={busy || images.length >= MAX_IMAGES}>
-            <ImagePlus className="size-5" aria-hidden />加截图
+          <Button look="quiet" className="-ml-1 px-2.5! [&:has(>svg:first-child)]:ps-2!" onClick={() => picker.current?.click()} disabled={busy || images.length >= MAX_IMAGES}>
+            <ImagePlus className="size-[18px]" aria-hidden />加截图
           </Button>
           <input ref={picker} type="file" disabled={busy} accept="image/*" multiple hidden onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-            {quota?.enforced ? <span className="text-sm text-soft">{usedUp ? "今天的次数用完了，明天再来" : `今天还能查 ${quota.remaining} 次`}</span> : null}
-            <Button type="submit" look="primary" className="px-6" disabled={busy || usedUp} data-start>{busy ? "正在提交" : editing ? "重新核查" : "查一下"}</Button>
+            {quota?.enforced ? <span className="text-sm text-soft tabular-nums">{usedUp ? "今天的次数用完了，明天再来" : `今天还能查 ${quota.remaining} 次`}</span> : null}
+            <Button type="submit" look="primary" className="min-w-[6.25rem] px-6" disabled={busy || usedUp} data-start>{busy ? "正在提交" : editing ? "重新核查" : "查一下"}</Button>
           </div>
         </div>
       </form>
@@ -142,8 +142,8 @@ function Samples() {
                   <span className={cx("font-semibold", TONE_TEXT[verdict.tone])}>{verdict.headline}</span>
                   <span className="text-soft tabular-nums">{dayOf(snapshot.checkedAt)}</span>
                 </span>
-                <span className="line-clamp-2 text-base font-semibold group-hover:text-brand sm:text-[18px]">{messageOf(snapshot.originalClaim)}</span>
-                <ArrowUpRight className="mt-1 size-4 text-soft group-hover:text-brand" aria-hidden />
+                <span className="line-clamp-2 text-base font-semibold transition-colors duration-150 group-hover:text-brand sm:text-[18px]">{messageOf(snapshot.originalClaim)}</span>
+                <ArrowUpRight className="arrow-nudge mt-1 size-4 text-soft group-hover:text-brand" aria-hidden />
                 <span className="col-span-full text-sm text-soft">{verdict.danger ? `${verdict.danger}。` : ""}{verdict.answer}</span>
               </a>
             </li>

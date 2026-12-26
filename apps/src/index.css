@@ -29,8 +29,15 @@
   --text-lg--line-height: 1.6;
   --text-2xl: 2.25rem;
   --text-2xl--line-height: 1.2;
-  --animate-spin: spin 1s linear infinite;
-  --animate-arrive: arrive 0.19s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  /* 统一动效曲线与时长：进入快起轻落，抽屉用平滑减速，按压 120ms 即时回应。 */
+  --ease-out-ui: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out-ui: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-press: 120ms;
+  --dur-ui: 180ms;
+  --dur-drawer: 260ms;
+  --animate-spin: spin 0.85s linear infinite;
+  --animate-arrive: arrive 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes spin {
@@ -39,20 +46,278 @@
 @keyframes arrive {
   from { opacity: 0; transform: translateY(6px); }
 }
+@keyframes drawer-in {
+  from { opacity: 0.4; transform: translateX(28px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 @layer base {
-  html { background: var(--color-paper); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+  html:lang(zh) {
+    text-autospace: normal;
+    text-spacing-trim: trim-start;
+  }
+  input, textarea, code, pre {
+    text-autospace: no-autospace;
+  }
   body { overflow-wrap: anywhere; text-wrap: pretty; }
   button, summary, [role="button"] { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
-  dialog::backdrop { background: rgb(25 24 22 / 0.24); backdrop-filter: blur(3px); }
+  dialog::backdrop {
+    background: rgb(25 24 22 / 0.22);
+    backdrop-filter: blur(3px);
+    animation: backdrop-in 180ms var(--ease-out-ui) both;
+  }
   ::selection { color: var(--color-ink); background: #f0dfc8; }
   h1, h2, h3 { text-wrap: balance; }
   html:has(dialog[open]) { overflow: hidden; }
 }
 
+/* 渐进增强连续曲率圆角（仅作用于卡片与圆角按钮，胶囊和正圆保留 round）。 */
+@supports (corner-shape: superellipse(1.25)) {
+  .corner-smooth {
+    corner-shape: superellipse(1.25);
+  }
+}
+
+@layer components {
+  /* 轻拟物控件层：正文保持平面，交互控件带有柔和顶光、1px 细边、分层阴影与 120ms 下沉按压。 */
+  .btn-tactile {
+    transition:
+      transform var(--dur-press) var(--ease-out-ui),
+      box-shadow 140ms var(--ease-out-ui),
+      background-color 160ms var(--ease-out-ui),
+      border-color 160ms var(--ease-out-ui),
+      color 160ms var(--ease-out-ui);
+  }
+  .btn-tactile:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+  }
+
+  .btn-primary {
+    border: 1px solid #7d191a;
+    background: linear-gradient(180deg, #b33233 0%, #9b2425 100%);
+    color: var(--color-white);
+    text-shadow: 0 -1px 0 rgb(0 0 0 / 0.22);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.24),
+      inset 0 -1px 0 rgb(0 0 0 / 0.2),
+      0 1px 2px rgb(61 17 18 / 0.22),
+      0 4px 10px -3px rgb(61 17 18 / 0.28);
+  }
+  .btn-primary:active:not(:disabled) {
+    background: linear-gradient(180deg, #8b1e1f 0%, #a2292a 100%);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.34),
+      inset 0 0 0 transparent,
+      0 1px 1px rgb(61 17 18 / 0.16),
+      0 0 0 transparent;
+  }
+
+  .btn-dark {
+    border: 1px solid #141412;
+    background: linear-gradient(180deg, #353430 0%, #21211f 100%);
+    color: var(--color-white);
+    text-shadow: 0 -1px 0 rgb(0 0 0 / 0.28);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.16),
+      inset 0 -1px 0 rgb(0 0 0 / 0.26),
+      0 1px 2px rgb(20 20 18 / 0.2),
+      0 4px 10px -3px rgb(20 20 18 / 0.26);
+  }
+  .btn-dark:active:not(:disabled) {
+    background: linear-gradient(180deg, #1b1b19 0%, #2b2a27 100%);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.4),
+      inset 0 0 0 transparent,
+      0 1px 1px rgb(20 20 18 / 0.16),
+      0 0 0 transparent;
+  }
+
+  .btn-plain {
+    border: 1px solid rgb(35 35 33 / 0.14);
+    background: linear-gradient(180deg, #ffffff 0%, #f6f4ef 100%);
+    color: var(--color-ink);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      inset 0 -1px 0 rgb(35 35 33 / 0.05),
+      0 1px 2px rgb(35 35 33 / 0.06),
+      0 3px 8px -3px rgb(35 35 33 / 0.09);
+  }
+  .btn-plain:active:not(:disabled) {
+    background: linear-gradient(180deg, #efece5 0%, #f7f5f0 100%);
+    box-shadow:
+      inset 0 1px 2px rgb(35 35 33 / 0.13),
+      inset 0 0 0 transparent,
+      0 1px 0 rgb(255 255 255 / 0.9),
+      0 0 0 transparent;
+  }
+
+  .btn-quiet {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-soft);
+    box-shadow: inset 0 0 0 transparent;
+  }
+  .btn-quiet:active:not(:disabled) {
+    background: rgb(35 35 33 / 0.08);
+    color: var(--color-ink);
+    box-shadow: inset 0 1px 1px rgb(35 35 33 / 0.08);
+  }
+
+  .btn-tactile:disabled {
+    border-color: transparent;
+    background: var(--color-line);
+    color: var(--color-soft);
+    text-shadow: none;
+    box-shadow: none;
+    transform: none;
+  }
+
+  /* 首页输入面板：同心圆角、柔和顶光与纸面分层影，聚焦时切到深墨细环，避免空框显出报错红感。 */
+  .surface-composer {
+    border: 1px solid var(--color-edge);
+    background: linear-gradient(180deg, #ffffff 0%, #fdfcf9 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 1px 2px rgb(57 39 21 / 0.05),
+      0 8px 24px -10px rgb(57 39 21 / 0.1);
+    transition:
+      border-color var(--dur-ui) var(--ease-out-ui),
+      box-shadow var(--dur-ui) var(--ease-out-ui);
+  }
+  .surface-composer:focus-within {
+    border-color: rgb(35 35 33 / 0.56);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.98),
+      0 0 0 3px rgb(35 35 33 / 0.065),
+      0 12px 28px -12px rgb(57 39 21 / 0.15);
+  }
+
+  /* 右侧抽屉：沿右边缘滑入，阻止内部滚动穿透主页面。 */
+  .drawer-panel {
+    overscroll-behavior: contain;
+    box-shadow:
+      -1px 0 0 var(--color-line),
+      -16px 0 40px -12px rgb(35 35 33 / 0.16);
+  }
+  .drawer-panel[open] {
+    animation: drawer-in var(--dur-drawer) var(--ease-drawer) both;
+  }
+
+  /* 证据方向微标：非纯色依赖，低饱和底色加圆点，放在长标题旁一眼可辨。 */
+  .role-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.125rem 0.5625rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .role-badge-support {
+    background: rgb(31 107 69 / 0.08);
+    border-color: rgb(31 107 69 / 0.18);
+    color: var(--color-yes);
+  }
+  .role-badge-contradict {
+    background: rgb(168 31 34 / 0.08);
+    border-color: rgb(168 31 34 / 0.18);
+    color: var(--color-no);
+  }
+  .role-badge-background {
+    background: rgb(95 92 86 / 0.07);
+    border-color: rgb(95 92 86 / 0.14);
+    color: var(--color-soft);
+  }
+
+  /* 仅精确指针才给悬停浮起与箭头轻推，防止触屏点后残留。 */
+  .arrow-nudge {
+    transition: transform var(--dur-ui) var(--ease-out-ui), color var(--dur-ui) var(--ease-out-ui);
+  }
+
+  /* 按钮状态文案切换时预留最宽状态宽度，杜绝相邻控件左右跳动，且不污染 DOM textContent。 */
+  .label-stable {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .label-stable::after {
+    content: attr(data-reserve);
+    height: 0;
+    visibility: hidden;
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  html {
+    scrollbar-gutter: stable;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, #bc3839 0%, #a22728 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.28),
+      inset 0 -1px 0 rgb(0 0 0 / 0.2),
+      0 2px 4px rgb(61 17 18 / 0.22),
+      0 7px 14px -4px rgb(61 17 18 / 0.32);
+  }
+  .btn-dark:hover:not(:disabled) {
+    background: linear-gradient(180deg, #3e3d39 0%, #292926 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.2),
+      inset 0 -1px 0 rgb(0 0 0 / 0.26),
+      0 2px 4px rgb(20 20 18 / 0.22),
+      0 7px 14px -4px rgb(20 20 18 / 0.3);
+  }
+  .btn-plain:hover:not(:disabled) {
+    border-color: rgb(35 35 33 / 0.22);
+    background: linear-gradient(180deg, #ffffff 0%, #faf8f4 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 1),
+      inset 0 -1px 0 rgb(35 35 33 / 0.05),
+      0 2px 4px rgb(35 35 33 / 0.07),
+      0 6px 12px -4px rgb(35 35 33 / 0.12);
+  }
+  .btn-quiet:hover:not(:disabled) {
+    background: rgb(35 35 33 / 0.055);
+    color: var(--color-ink);
+  }
+  .group:hover .arrow-nudge {
+    transform: translate(1.5px, -1.5px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .animate-arrive,
+  .drawer-panel[open],
+  dialog::backdrop {
+    animation: backdrop-in 150ms ease both;
+  }
+  .btn-tactile,
+  .btn-tactile:active:not(:disabled),
+  .arrow-nudge,
+  .group:hover .arrow-nudge {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
 }
