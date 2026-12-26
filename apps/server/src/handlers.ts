@@ -22,7 +22,9 @@ function sendJson(res: Response, status: number, body: unknown) {
 
 function imagesOf(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.filter((url): url is string => typeof url === "string" && /^data:image\/[\w.+-]+;base64,/.test(url)).slice(0, MAX_IMAGES);
+  return value
+    .filter((url): url is string => typeof url === "string" && /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]{64,}$/.test(url))
+    .slice(0, MAX_IMAGES);
 }
 
 export function createHandlers(env: Record<string, string>) {
