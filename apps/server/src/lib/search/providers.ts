@@ -318,7 +318,7 @@ const providerMetaso: SearchProvider = {
         q: query,
         scope: setting(env, "METASO_SEARCH_SCOPE", "webpage"),
         size: Number(setting(env, "METASO_SEARCH_SIZE", "10")),
-        includeSummary: true,
+        includeSummary: false,
         includeRawContent: false,
         conciseSnippet: true,
       }),
@@ -359,8 +359,8 @@ const providerTavily: SearchProvider = {
         search_depth: setting(env, "TAVILY_SEARCH_DEPTH", "basic"),
         max_results: Number(setting(env, "TAVILY_MAX_RESULTS", "6")),
         include_raw_content: false,
-        include_favicon: true,
-        include_usage: true,
+        include_favicon: false,
+        include_usage: false,
       }),
     }, env, signal);
     if (!response.ok) {
@@ -385,10 +385,6 @@ const providerExa: SearchProvider = {
         query,
         type: setting(env, "EXA_SEARCH_TYPE", "auto"),
         numResults: Number(setting(env, "EXA_MAX_RESULTS", "6")),
-        contents: {
-          highlights: true,
-          text: { maxCharacters: 800 },
-        },
       }),
     }, env, signal);
     if (!response.ok) {

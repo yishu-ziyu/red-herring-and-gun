@@ -135,6 +135,7 @@ export async function gather(
   ctx: ExecutionBudget & { env: Env },
   onPage: (page: Page) => void,
 ): Promise<Page[]> {
+  queries = [...new Set(queries.map((query) => query.trim()).filter(Boolean))];
   const limits = pageLimits(focus.length);
   const have = new Set(known.map((page) => page.url));
   const targets = rank(await searchAll(queries, have, limits.most, ctx)).filter((hit) => !have.has(hit.url)).slice(0, limits.most);
