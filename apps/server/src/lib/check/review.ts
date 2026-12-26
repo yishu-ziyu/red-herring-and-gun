@@ -204,8 +204,8 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       if (!cited.length || cited.some(x => x?.row !== row)) return [];
       const evidence = cited.map(x => x.e);
       if (!quantitiesMatch(facts[i], evidence)) { unverifiedValue = true; return []; }
-      // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。
-      if (i > 0 && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
+      // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
+      if (i > 0 && !/^(?:但|所以|因此|而)?(?:并非|不等于|不代表|不能说明)/.test(facts[i]) && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
           && evidence.every(e => /\p{Script=Han}/u.test(e.quote))) {
         const terms = [...facts[i].matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(m => m[1]);
         if (!terms.some(term => evidence.some(e => e.quote.includes(term)))) return [];
@@ -239,7 +239,8 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       for (const e of direct) if (!e.quote.includes(year) || !e.quote.includes(event!)) allowed.delete(e);
     }
     const counter = check?.counter?.trim();
-    const refuted = !needsCounterexample(row) || (counter && counter.length >= 2 &&
+    // 提醒别照做的判断已有原句逐条证明，不再要求另外举一个反例。
+    const refuted = !needsCounterexample(row) || !!row.harm || (counter && counter.length >= 2 &&
       direct.some(e => e.stance === "refutes" && allowed.has(e) && e.quote.includes(counter)));
     const witness = counter && direct.find(e => e.stance === "refutes" && e.quote.includes(counter));
     // 对绝对说法，若已有完整中文反例就直接展示原文，不让摘要额外补写行为或细节。
