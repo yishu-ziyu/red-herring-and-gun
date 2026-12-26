@@ -56,7 +56,8 @@ async function run() {
   await over.waitFor({ timeout: 5 * 60_000 }).catch(() => {});
   const phase = await over.getAttribute("data-phase").catch(() => null);
   await shot("result");
-  if (!record("the check finishes", phase === "complete", `phase=${phase} ${await text("[data-stopped]")}`)) return;
+  const detail = phase === "interrupted" ? await text("[data-stopped]") : "";
+  if (!record("the check finishes", phase === "complete", `phase=${phase} ${detail}`)) return;
 
   const label = await text("[data-label]");
   const answer = await text("[data-answer]");
