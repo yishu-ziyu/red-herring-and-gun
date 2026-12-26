@@ -134,7 +134,7 @@ function trimReason(reason: string, proven: Evidence[][], core?: string): { reas
   const main = core?.trim().replace(/[。；，]+$/, "");
   if (!refutes || (core !== undefined && (!main || !kept.some(({ text }) => text.includes(main))))) return;
   return {
-    reason: kept.map(({ text }) => text).join("，").replace(/^(?:但是?|而且?|不过|因此|所以|并且?|也|还)/, "") + "。",
+    reason: kept.map(({ text }) => text).join("，").replace(/^(?:但是|但(?!丁)|而且|因此|所以|并且)/, "") + "。",
     facts: kept.flatMap(({ facts }) => facts),
   };
 }
