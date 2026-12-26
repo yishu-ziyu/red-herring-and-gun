@@ -4,6 +4,7 @@ import { ArrowUpRight, ImagePlus, X } from "lucide-react";
 import { loadQuota, loadSamples, startCheck, type Quota, type Sample } from "@/lib/api";
 import { dayOf, messageOf, TONE_TEXT, verdictOf } from "@/lib/present";
 import { hrefOf, navigate } from "@/lib/route";
+import { cancelEdit, submitDraft, updateDraft, useDraft } from "@/lib/draft";
 import { MAX_IMAGES } from "@shared/limits";
 import { Button, cx, Problem } from "./ui";
 
@@ -20,11 +21,9 @@ const toDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
 });
 
 export function Home() {
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<File[]>([]);
+  const { text, images, editing, snapshotOnly, question, busy, error } = useDraft();
   const [previews, setPreviews] = useState<string[]>([]);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const setError = (error: string) => updateDraft({ error });
   const [quota, setQuota] = useState<Quota | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -36,12 +35,18 @@ export function Home() {
     return () => urls.forEach((url) => URL.revokeObjectURL(url));
   }, [images]);
 
+  useEffect(() => {
+    if (editing && box.current) {
+      box.current.focus();
+      box.current.setSelectionRange(box.current.value.length, box.current.value.length);
+    }
+  }, [editing]);
+
   const add = (files: FileList | null | undefined) => {
     const pictures = [...(files ?? [])].filter((file) => file.type.startsWith("image/"));
     if (!pictures.length) return false;
     const next = [...images, ...pictures];
-    setError(next.length > MAX_IMAGES ? `一次最多 ${MAX_IMAGES} 张图，多出来的没有加上` : "");
-    setImages(next.slice(0, MAX_IMAGES));
+    updateDraft({ images: next.slice(0, MAX_IMAGES), error: next.length > MAX_IMAGES ? `一次最多 ${MAX_IMAGES} 张图，多出来的没有加上` : "" });
     return true;
   };
 
@@ -53,14 +58,8 @@ export function Home() {
       return setError(MOUSE ? "先把要查的话贴进框里，截图也行" : "先长按上面的框，把要查的话贴进来");
     }
     if (images.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return setError("图片加起来超过 7MB 了，去掉一张或截小一点");
-    setBusy(true);
-    setError("");
-    try {
-      navigate({ view: "check", id: (await startCheck(text, await Promise.all(images.map(toDataUrl)))).runId });
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
+    const id = await submitDraft(async (input, fresh) => startCheck(input.text, await Promise.all(input.images.map(toDataUrl)), fresh));
+    if (id && box.current) navigate({ view: "check", id });
   };
 
   return (
@@ -74,15 +73,23 @@ export function Home() {
         onDragOver={(event) => event.preventDefault()}
         onDrop={(event) => { event.preventDefault(); add(event.dataTransfer.files); }}
       >
+        {editing ? (
+          <div className="mb-2 flex items-center justify-between gap-2 text-sm text-soft">
+            <p role="status" id="edit-hint">{question ? <strong className="block text-ink">{question}</strong> : null}{snapshotOnly ? "仅带回记录中的文字，可能是识别结果或网页标题。原图请重新添加。" : "编辑后会重新核查，原记录保留。"}</p>
+            <Button look="quiet" disabled={busy} onClick={cancelEdit}>取消编辑</Button>
+          </div>
+        ) : null}
         <textarea
+          readOnly={busy}
           ref={box}
           aria-label="要查的内容"
+          aria-describedby={editing ? "edit-hint" : undefined}
           autoFocus={MOUSE}
           placeholder={MOUSE ? "粘贴到这里，截图也可以直接粘贴或拖进来" : "长按这里粘贴"}
           value={text}
-          onChange={(event) => { setText(event.target.value); setError(""); }}
+          onChange={(event) => { updateDraft({ text: event.target.value }); }}
           onPaste={(event) => { if (add(event.clipboardData.files)) event.preventDefault(); }}
-          onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void start(); }}
+          onKeyDown={(event) => { if (!event.nativeEvent.isComposing && event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void start(); } }}
           className="block field-sizing-content max-h-[40vh] min-h-32 w-full resize-none bg-transparent px-1 text-base outline-none placeholder:text-soft"
         />
         {previews.length ? (
@@ -90,7 +97,7 @@ export function Home() {
             {previews.map((url, i) => (
               <li key={url} className="relative">
                 <img src={url} alt={`第 ${i + 1} 张图`} className="size-20 rounded-[10px] border border-line object-cover" />
-                <button type="button" aria-label={`去掉第 ${i + 1} 张图`} onClick={() => setImages(images.filter((_, n) => n !== i))} className="absolute -top-2 -right-2 grid size-11 place-items-center">
+                <button type="button" aria-label={`去掉第 ${i + 1} 张图`} disabled={busy} onClick={() => updateDraft({ images: images.filter((_, n) => n !== i) })} className="absolute -top-2 -right-2 grid size-11 place-items-center">
                   <span className="grid size-6 place-items-center rounded-full bg-ink text-white"><X className="size-4" aria-hidden /></span>
                 </button>
               </li>
@@ -98,13 +105,13 @@ export function Home() {
           </ul>
         ) : null}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <Button look="quiet" className="-ml-1 px-2!" onClick={() => picker.current?.click()} disabled={images.length >= MAX_IMAGES}>
+          <Button look="quiet" className="-ml-1 px-2!" onClick={() => picker.current?.click()} disabled={busy || images.length >= MAX_IMAGES}>
             <ImagePlus className="size-5" aria-hidden />加截图
           </Button>
-          <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
+          <input ref={picker} type="file" disabled={busy} accept="image/*" multiple hidden onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
           <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
             {quota?.enforced ? <span className="text-sm text-soft">{usedUp ? "今天的次数用完了，明天再来" : `今天还能查 ${quota.remaining} 次`}</span> : null}
-            <Button type="submit" look="primary" className="px-6" disabled={busy || usedUp} data-start>{busy ? "正在提交" : "查一下"}</Button>
+            <Button type="submit" look="primary" className="px-6" disabled={busy || usedUp} data-start>{busy ? "正在提交" : editing ? "重新核查" : "查一下"}</Button>
           </div>
         </div>
       </form>

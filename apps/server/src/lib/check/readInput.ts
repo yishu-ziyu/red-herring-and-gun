@@ -27,6 +27,7 @@ export type ReadInput = {
   prompt: string;
   /** 原话里的链接打开后的网页。 */
   linkedPages: Page[];
+  missingArticle?: boolean;
   /** 有一部分没读出来时，页面上要写明的那句话。 */
   notice?: string;
 };
@@ -57,7 +58,16 @@ async function readImages(images: string[], ctx: ExecutionBudget & { env: Record
 
 export async function readInput(pasted: string, images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<ReadInput> {
   const own = pasted.trim();
-  const links = [...new Set((own.match(URL_RE) ?? []).map((url) => canonicalizeUrl(url)).filter((url): url is string => Boolean(url)))];
+  const distinct = new Map<string, string>();
+  for (const raw of own.match(URL_RE) ?? []) {
+    const key = canonicalizeUrl(raw);
+    if (!key || distinct.has(key)) continue;
+    // 去重键会省略尾斜杠。实际打开时保留用户给出的路径，避免多一次跳转或读取另一篇文章。
+    const target = new URL(key);
+    target.pathname = new URL(raw).pathname;
+    distinct.set(key, target.href);
+  }
+  const links = [...distinct.values()];
   const urls = links.slice(0, MAX_LINKS);
   const signal = ctx.signal ?? new AbortController().signal;
   const [seen, reads] = await Promise.all([
@@ -84,6 +94,7 @@ export async function readInput(pasted: string, images: string[], ctx: Execution
     message,
     prompt: [message.slice(0, MAX_PROMPT_CHARS), ...linkedPages.map((page) => `【链接里的文章：${page.title}】\n${page.passage}`)].join("\n\n"),
     linkedPages,
+    missingArticle: !!urls.length && !linkedPages.length && /这篇|该文|文中|这条链接|这个链接|这网页|this (?:link|article|page)/i.test(words),
     ...(notice ? { notice } : {}),
   };
 }

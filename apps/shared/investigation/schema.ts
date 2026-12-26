@@ -12,7 +12,7 @@ const closed = { additionalProperties: false } as const;
 const oneOf = <const T extends readonly string[]>(...values: T) => Type.Unsafe<T[number]>(Type.Enum([...values]));
 
 /** 核查进行到哪一步。页面显示进度只看它。 */
-const PhaseSchema = oneOf("received", "decomposed", "investigating", "judging", "complete", "interrupted");
+const PhaseSchema = oneOf("received", "decomposed", "investigating", "judging", "complete", "clarify", "interrupted");
 export type InvestigationPhase = Static<typeof PhaseSchema>;
 
 /** 老记录只有 judgment，没有 label；显示时由 judgment 推出 label。 */
@@ -53,6 +53,8 @@ const EvidenceSchema = Type.Object(
     role: oneOf("support", "contradict", "context-only", "unassessed"),
     /** 网页里逐字找得到的一句。 */
     quote: Type.Optional(Type.String()),
+    /** 这条原句直接证明的分句序号，旧存档没有。 */
+    facts: Type.Optional(Type.Array(Type.Integer({ minimum: 0 }))),
     /** 这句话前后各带一点的原文。 */
     passage: Type.Optional(Type.String()),
     /** 这句话在哪一份存下来的原文里、第几个字到第几个字。发布前靠它再核对一遍。 */
@@ -82,6 +84,7 @@ const ClaimSchema = Type.Object(
     reason: Type.Optional(Type.String()),
     /** 这一点不属实，而且照做会直接伤身体或丢钱。 */
     harm: Type.Optional(oneOf("body", "money")),
+    calculation: Type.Optional(Type.Object({ equation: Type.String(), basis: Type.String() }, closed)),
     evidence: Type.Array(EvidenceSchema),
     gaps: Type.Array(GapSchema),
     // 以下只存档，页面不读。
@@ -119,9 +122,12 @@ const SnapshotSchema = Type.Object(
     method: Type.Optional(Type.Integer({ minimum: 1 })),
     phase: PhaseSchema,
     /** 没查完的原因；老记录只有 cancelled 或不写。 */
-    interruptionReason: Type.Optional(oneOf("cancelled", "timed-out", "search-unavailable", "model-unavailable", "material-unreadable", "restarted")),
+    interruptionReason: Type.Optional(oneOf("cancelled", "timed-out", "search-unavailable", "model-unavailable", "invalid-plan", "server-error", "material-unreadable", "restarted")),
     /** 有一部分没读出来或没查到时，页面上要写明的那句话。 */
     notice: Type.Optional(Type.String()),
+    question: Type.Optional(Type.String()),
+    activity: Type.Optional(oneOf("search", "review", "supplement", "recheck")),
+    timeSensitive: Type.Optional(Type.Boolean()),
     claims: Type.Array(ClaimSchema),
     sources: Type.Array(SourceSchema),
     conclusion: Type.Optional(ConclusionSchema),

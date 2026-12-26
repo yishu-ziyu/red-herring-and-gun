@@ -6,7 +6,7 @@
 import crypto from "node:crypto";
 import type { Request, Response } from "express";
 import type { CheckQuotaView } from "../../../shared/quota.js";
-import { headerValue, identifyGuest, writeGuestCookie } from "./guestIdentity.js";
+import { ensureGuest, headerValue, identifyGuest, writeGuestCookie } from "./guestIdentity.js";
 import { guestDailyLimit, quotaUsage, reserveQuota, unmeteredReservation, type Reservation } from "./quotaLedger.js";
 
 /**
@@ -50,6 +50,7 @@ export function checksQuotaHandler(req: Request, res: Response) {
     writeGuestCookie(res, guest.id, usage.day, usage.used);
     quota = { remaining: usage.remaining, total: usage.total, enforced: true };
   } else {
+    ensureGuest(req, res);
     const total = guestDailyLimit("check");
     quota = { remaining: total, total, enforced: false };
   }

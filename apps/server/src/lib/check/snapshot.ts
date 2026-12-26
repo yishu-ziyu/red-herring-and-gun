@@ -15,7 +15,7 @@ import type { InvestigationClaim, InvestigationPhase, InvestigationSnapshot, Inv
 import type { Evidence, Page, Point, Verdict } from "./types.js";
 
 /** 核查方法的版本。改了判断规则就加一：旧规则的结果不再直接拿来回答同一段话。 */
-export const CHECK_METHOD = 5;
+export const CHECK_METHOD = 14;
 
 export type CheckState = {
   message: string;
@@ -25,6 +25,8 @@ export type CheckState = {
   verdict?: Verdict;
   linkedPages: Page[];
   notice?: string;
+  activity?: InvestigationSnapshot["activity"];
+  timeSensitive?: boolean;
 };
 
 const ROLE = { supports: "support", refutes: "contradict", background: "context-only" } as const;
@@ -42,10 +44,11 @@ function toSource(page: Page, fromUser: boolean): InvestigationSource {
   };
 }
 
-function toEvidence({ page, quote, stance }: Evidence): InvestigationClaim["evidence"][number] {
+function toEvidence({ page, quote, stance, facts }: Evidence): InvestigationClaim["evidence"][number] {
   const start = page.text.indexOf(quote);
   return {
     sourceId: investigationSourceId(page.url), role: ROLE[stance], quote, excerptKind: "page-excerpt",
+    ...(stance !== "background" && facts?.length ? { facts } : {}),
     ...(page.materialId && start >= 0 ? { materialId: page.materialId, quoteRange: { start, end: start + quote.length } } : {}),
     ...(start >= 0 ? { passage: page.text.slice(Math.max(0, start - AROUND), start + quote.length + AROUND).trim() } : {}),
   };
@@ -63,6 +66,7 @@ export function toSnapshot(state: CheckState): InvestigationSnapshot {
       progress: judged ? "complete" : phase === "decomposed" ? "pending" : "searching",
       judgment: judged ? labelToJudgment(judged.label) : null,
       ...(judged ? { label: judged.label, reason: judged.reason, ...(judged.harm ? { harm: judged.harm } : {}) } : {}),
+      ...(judged?.calculation ? { calculation: judged.calculation } : {}),
       evidence: judged?.evidence.map(toEvidence) ?? [],
       gaps: judged?.missing ? [{ id: `${point.id}-gap`, claimId: point.id, description: judged.missing, status: "open" }] : [],
     };
@@ -70,6 +74,8 @@ export function toSnapshot(state: CheckState): InvestigationSnapshot {
   return {
     schemaVersion: 1, method: CHECK_METHOD, originalClaim: message, phase, claims,
     sources: [...state.linkedPages.map((p) => toSource(p, true)), ...pages.map((p) => toSource(p, false))],
+    ...(state.activity && !verdict ? { activity: state.activity } : {}),
+    ...(state.timeSensitive ? { timeSensitive: true } : {}),
     ...(state.notice ? { notice: state.notice } : {}),
     ...(verdict ? {
       conclusion: {

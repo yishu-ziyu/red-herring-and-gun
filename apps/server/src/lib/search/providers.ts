@@ -20,6 +20,7 @@ export type SearchSource = {
   url: string;
   publishedAt?: string;
   publisher?: string;
+  foundBy?: string;
 };
 
 interface SearchProvider {
@@ -38,7 +39,7 @@ const searchQuotaExhaustedUntil = new Map<string, number>();
 
 /** Some search APIs report an exhausted plan as HTTP 432. */
 function isHardSearchQuotaError(message: string): boolean {
-  return isQuotaReply(message) || /HTTP 432\b/i.test(message);
+  return isQuotaReply(message) || /HTTP 432\b|quota (?:is )?exhausted/i.test(message);
 }
 
 async function timedFetch(url: string | URL, init: RequestInit, env: Env, label: string) {
@@ -152,13 +153,20 @@ function minimaxCodingPlanSearchUrl(env: Env): string {
   return "https://api.minimaxi.com/v1/coding_plan/search";
 }
 
-function stepPlanMcpSearchUrl(env: Env): string {
-  const raw = (env.STEPFUN_BASE_URL || "https://api.stepfun.com/step_plan").replace(/\/+$/, "");
-  if (raw.includes("/step_plan")) {
-    const base = raw.replace(/\/v1$/, "");
-    return `${base}/v1/mcp/web_search/mcp`;
+// 本地模型网关只提供推理，不能把它的凭据转给搜索服务。
+function searchKey(env: Env, vendor: "MINIMAX" | "STEPFUN"): string {
+  const dedicated = setting(env, vendor + "_SEARCH_API_KEY").trim();
+  if (dedicated) return dedicated;
+  const base = setting(env, vendor + "_BASE_URL") || (vendor === "MINIMAX" ? setting(env, "MINIMAX_API_HOST") : "");
+  if (base) {
+    try {
+      const host = new URL(base).origin;
+      const allowed = vendor === "STEPFUN" ? ["https://api.stepfun.com"]
+        : ["https://api.minimaxi.com", "https://api.minimax.io", "https://api.minimax.cn"];
+      if (!allowed.includes(host)) return "";
+    } catch { return ""; }
   }
-  return "https://api.stepfun.com/step_plan/v1/mcp/web_search/mcp";
+  return setting(env, vendor + "_API_KEY").trim();
 }
 
 function throwIfMiniMaxSearchFailed(data: unknown): void {
@@ -403,12 +411,12 @@ const providerExa: SearchProvider = {
 const providerMiniMax: SearchProvider = {
   id: "minimax_search",
   label: "MiniMax Token Plan",
-  configured: (env) => Boolean(setting(env, "MINIMAX_API_KEY")),
+  configured: (env) => Boolean(searchKey(env, "MINIMAX")),
   async search(query, { env, signal }) {
     const { response, data } = await fetchJson("MiniMax", minimaxCodingPlanSearchUrl(env), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${setting(env, "MINIMAX_API_KEY")}`,
+        Authorization: `Bearer ${searchKey(env, "MINIMAX")}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ q: query }),
@@ -422,13 +430,13 @@ const providerMiniMax: SearchProvider = {
 const providerStepFun: SearchProvider = {
   id: "stepfun_search",
   label: "阶跃 Step Plan",
-  configured: (env) => Boolean(setting(env, "STEPFUN_API_KEY")),
+  configured: (env) => Boolean(searchKey(env, "STEPFUN")),
   async search(query, { env, signal }) {
-    const response = await timedFetch(stepPlanMcpSearchUrl(env), {
+    const response = await timedFetch("https://api.stepfun.com/step_plan/v1/mcp/web_search/mcp", {
       method: "POST",
       signal,
       headers: {
-        Authorization: `Bearer ${setting(env, "STEPFUN_API_KEY")}`,
+        Authorization: `Bearer ${searchKey(env, "STEPFUN")}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
       },
@@ -459,7 +467,8 @@ const SEARCH_PROVIDERS: readonly SearchProvider[] = [
 ];
 
 export function configuredProviders(env: Env): SearchProvider[] {
-  return SEARCH_PROVIDERS.filter((provider) => provider.configured(env));
+  if (env.SEARCH_MODE === "public") return [];
+  return SEARCH_PROVIDERS.filter((provider) => provider.configured(env) && (searchQuotaExhaustedUntil.get(provider.id) ?? 0) <= Date.now());
 }
 
 /** One provider call under the per-call budget; a hard quota failure parks the provider for 10 minutes. */
@@ -483,7 +492,9 @@ export async function callProvider(
   } catch (reason) {
     ctx.signal?.throwIfAborted();
     const message = reason instanceof Error ? reason.message : String(reason);
-    if (isHardSearchQuotaError(message)) searchQuotaExhaustedUntil.set(provider.id, Date.now() + SEARCH_QUOTA_SKIP_MS);
+    if (isHardSearchQuotaError(message) || /HTTP 401\b|incorrect api key|invalid api key/i.test(message)) {
+      searchQuotaExhaustedUntil.set(provider.id, Date.now() + SEARCH_QUOTA_SKIP_MS);
+    }
     throw reason;
   }
 }

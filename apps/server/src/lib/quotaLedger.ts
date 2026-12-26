@@ -29,6 +29,7 @@ export type Reservation = {
 const QUOTA_SETTLEMENT: Record<RunOutcome, "commit" | "release"> = {
   completed: "commit",
   reused: "release",
+  clarify: "release",
   cancelled: "release",
   // 没查完就不算用掉一次。
   "timed-out": "release",

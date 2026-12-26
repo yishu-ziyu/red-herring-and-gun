@@ -1,8 +1,9 @@
-/** 判断标签：每一点和整段话都只用这 9 个词。服务端、结果页、分享页共用这一份。 */
-export const LABEL_KEYS = ["true", "mostly-true", "partly-true", "exaggerated", "false", "unresolved", "uncheckable", "disputed", "opinion"] as const;
+/** 判断标签：每一点和整段话共用这一组词。服务端、结果页、分享页共用这一份。 */
+export const LABEL_KEYS = ["answered", "true", "mostly-true", "partly-true", "exaggerated", "false", "unresolved", "uncheckable", "disputed", "opinion"] as const;
 export type LabelKey = (typeof LABEL_KEYS)[number];
 
 const LABEL_TEXT: Record<LabelKey, string> = {
+  answered: "查到的答案",
   true: "属实",
   "mostly-true": "基本属实",
   "partly-true": "部分属实",
@@ -17,6 +18,7 @@ export const labelText = (label: LabelKey): string => LABEL_TEXT[label];
 
 /** 颜色只做辅助：绿 / 黄 / 红 / 灰。 */
 export const LABEL_TONE: Record<LabelKey, "positive" | "mixed" | "negative" | "muted"> = {
+  answered: "positive",
   true: "positive",
   "mostly-true": "positive",
   "partly-true": "mixed",
@@ -42,6 +44,7 @@ export const judgmentToLabel = (judgment: Judgment): LabelKey => FROM_JUDGMENT[j
 
 /** 快照里的 judgment 跟着标签走，两者不会互相矛盾。 */
 const TO_JUDGMENT: Record<LabelKey, Judgment> = {
+  answered: "supported",
   true: "supported", "mostly-true": "supported", "partly-true": "mixed", exaggerated: "mixed", false: "refuted",
   unresolved: "unresolved", uncheckable: "unresolved", disputed: "disputed", opinion: "not-applicable",
 };

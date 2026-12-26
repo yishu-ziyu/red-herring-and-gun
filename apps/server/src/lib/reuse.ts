@@ -16,6 +16,7 @@ export function findReusableResult(runs: RunService, message: string, now = Date
     const snapshot = result?.snapshot;
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
     if (!snapshot || snapshot.originalClaim !== key || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
+    if (snapshot.timeSensitive || snapshot.conclusion.label === "unresolved" || snapshot.conclusion.label === "disputed") continue;
     try {
       createRunRecorder(runId).validateSnapshot(snapshot);
     } catch {
