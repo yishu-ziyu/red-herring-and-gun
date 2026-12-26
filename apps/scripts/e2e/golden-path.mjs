@@ -54,6 +54,9 @@ async function run() {
   const runPath = new URL(page.url()).pathname;
   if (!response.ok() || runPath !== `/check/${run.runId}`) throw new Error("Could not load the submitted check");
   record("the message is on the page right away", (await text("[data-message]")).includes(claim.slice(0, 6)));
+  if (run.snapshot.reusedFrom && process.env.E2E_REQUIRE_SEARCH === "1") {
+    throw new Error("Search acceptance requires a fresh investigation; this result was reused");
+  }
   if (run.snapshot.reusedFrom) {
     await page.locator("[data-verdict]").waitFor({ timeout: 5_000 });
     record("cached result identifies the earlier check", run.status === "completed" && !!run.snapshot.reusedFrom.checkedAt && (await text("main footer")).includes("本次沿用"), "cached");
@@ -88,6 +91,16 @@ async function run() {
     : key === "disputed" ? cited("support") && cited("contradict")
     : !NEEDS_QUOTE.includes(key) || cited("support") || cited("contradict");
   record("a decisive label rests on a sentence from an opened page", !!key && evidence, `${quotes.length} quotes`);
+
+  if (process.env.E2E_REQUIRE_SEARCH === "1") {
+    const saved = await page.request.get(new URL(`/api/investigations/${run.runId}`, baseUrl).href);
+    if (!saved.ok()) throw new Error(`Could not verify sources (${saved.status()})`);
+    const { snapshot } = await saved.json();
+    const pages = snapshot.sources.filter(s => s.material !== "user-intake" && s.reachable && s.materialId);
+    const used = snapshot.claims.some(c => c.evidence.some(e => e.quote && ["support", "contradict"].includes(e.role) &&
+      pages.some(s => s.id === e.sourceId && s.materialId === e.materialId)));
+    record("fresh search produced stored, cited evidence", !snapshot.reusedFrom && used && (cited("support") || cited("contradict")), `${pages.length} pages`);
+  }
 
   await page.locator("[data-copy-reply]").click();
   await page.waitForFunction(() => document.querySelector("[data-copy-reply]")?.textContent.includes("已复制"), undefined, { timeout: 5000 });
