@@ -57,7 +57,8 @@ async function readImages(images: string[], ctx: ExecutionBudget & { env: Record
 
 export async function readInput(pasted: string, images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<ReadInput> {
   const own = pasted.trim();
-  const urls = [...new Set((own.match(URL_RE) ?? []).map((url) => canonicalizeUrl(url)).filter((url): url is string => Boolean(url)))].slice(0, MAX_LINKS);
+  const links = [...new Set((own.match(URL_RE) ?? []).map((url) => canonicalizeUrl(url)).filter((url): url is string => Boolean(url)))];
+  const urls = links.slice(0, MAX_LINKS);
   const signal = ctx.signal ?? new AbortController().signal;
   const [seen, reads] = await Promise.all([
     images.length ? readImages(images.slice(0, MAX_IMAGES), ctx).catch(() => { ctx.signal?.throwIfAborted(); return ""; }) : "",
@@ -75,6 +76,7 @@ export async function readInput(pasted: string, images: string[], ctx: Execution
   const message = [words ? own : "", seen, !words && !seen ? linkedPages.map((page) => page.title).join("\n") : ""].filter(Boolean).join("\n\n");
   const tooLong = message.length > MAX_PROMPT_CHARS;
   const notice = [
+    links.length > MAX_LINKS ? `只尝试打开前 ${MAX_LINKS} 个不同的链接，其余 ${links.length - MAX_LINKS} 个已跳过。` : "",
     missing.length ? `${missing.join("，")}，只按读到的部分查。` : "",
     tooLong ? `内容太长，只查了前 ${MAX_PROMPT_CHARS} 字。` : "",
   ].join("");
