@@ -25,7 +25,7 @@ export type Reservation = {
   settle(outcome: RunOutcome): void;
 };
 
-/** 每种结局的核查额度结算：commit 计入今天的次数，release 退还。 */
+/** 每种结局的核查额度结算：commit 计入占位当天的次数，release 退还。 */
 const QUOTA_SETTLEMENT: Record<RunOutcome, "commit" | "release"> = {
   completed: "commit",
   reused: "release",
@@ -137,11 +137,9 @@ export function reserveQuota(identity: GuestIdentity, kind: QuotaKind): Reservat
   if (guest.used + guest.inflight >= limits.guest || ip.used + ip.inflight >= limits.ip) return null;
   guest.inflight += 1;
   ip.inflight += 1;
-  const { guests, ips } = buckets[kind];
   const finish = (used: boolean) => {
-    for (const bucket of [guests.get(identity.id), ips.get(identity.ipKey)]) {
-      if (!bucket) continue;
-      if (bucket.inflight > 0) bucket.inflight -= 1;
+    for (const bucket of [guest, ip]) {
+      bucket.inflight -= 1;
       if (used) bucket.used += 1;
     }
   };
