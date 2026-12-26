@@ -120,6 +120,9 @@ export function agedBasis(rows: PointVerdict[], today: string): string | undefin
   if (years.size) return `部分依据的网页发布较早或未标日期（${[...years].sort().join("、")}），请留意适用地区和时间。`;
 }
 
+/** 繁体原句和简体理由逐字对不上，词面比对只用于简体。 */
+const TRADITIONAL = /[體鹼與對會這個們為說麼藥醫錯誤觀國無應經過發現]/;
+
 export function factsOf(reason: string) {
   return reason.split(/[。；;！？!?]|，(?!\d{3})|(?<=\p{Script=Han})(?:或者?|以及|并且)(?=\p{Script=Han}{2})/u).map(part => part.trim()).filter(Boolean);
 }
@@ -226,7 +229,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       }
       const evidence = cited.map(x => x.e);
       // “并非人人都要干到63岁”只是否定原话，里面的数字看本点所有原句，不要求出自同一句。
-      const denies = i > 0 && /^(?:但|所以|因此|而)?(?:并非|不是|不等于|不代表|不能说明)/.test(facts[i]);
+      const denies = i > 0 && /^(?:但|所以|因此|而)?(?:并非|不是|不等于|不代表|也?不能(?:说明|据此|因此))/.test(facts[i]);
       if (!quantitiesMatch(facts[i], denies ? row.evidence.filter(e => e.stance !== "background") : evidence)) {
         // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
         const confirmedDate = evidence.some(e => {
@@ -239,7 +242,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       }
       // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
       if (i > 0 && !denies && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
-          && evidence.every(e => /\p{Script=Han}/u.test(e.quote))) {
+          && evidence.every(e => /\p{Script=Han}/u.test(e.quote) && !TRADITIONAL.test(e.quote))) {
         const terms = [...facts[i].matchAll(/(?=(\p{Script=Han}{2}))/gu)].map(m => m[1]);
         if (!terms.some(term => evidence.some(e => e.quote.includes(term)))) return [];
       }

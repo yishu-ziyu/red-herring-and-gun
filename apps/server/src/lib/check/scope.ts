@@ -70,6 +70,10 @@ export function periodOf(point: Point, item: Evidence, today: string) {
   const currentYear = Number(today.slice(0, 4));
   const year = scopedPoint(point) && requestedYear(asked, currentYear, !!point.timeSensitive);
   if (!year) return { historic: false, gap: "" };
+  // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
+  const years = new Set(asked.match(/(?:19|20)\d{2}(?=年)/g));
+  const corrects = item.stance === "refutes" || (point.kind === "question" && years.size > 1);
+  if (corrects && !occasions.test(asked) && /(?:19|20)\d{2}年/.test(item.quote)) return { historic: year < currentYear && !askingNow.test(asked), gap: "" };
   const dated = namesYear(item.quote, year, item.page.date) || sameDayNotice(point, item, today)?.year === year;
   return {
     historic: dated && year < currentYear && !askingNow.test(asked),
