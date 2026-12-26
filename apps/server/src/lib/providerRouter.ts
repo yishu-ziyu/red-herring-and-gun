@@ -8,18 +8,18 @@ import { ExecutionTimeoutError, getTimeoutMs, withExecutionBudget } from "./exec
 import { ModelOutputError, parseModelJson, repairRequest } from "./modelJson.js";
 import { stepEnvKey, envValue, MODEL_PROVIDERS, ProviderError, type ModelProvider, type ModelReply, type ModelStep } from "./models/index.js";
 
-/** Process-local: once a provider returns hard quota/balance, skip it for later calls in this process. */
-const quotaExhaustedUntil = new Map<string, number>();
+/** 进程内冷却十分钟，适用于额度、鉴权失败或超时达到阈值。 */
+const skippedUntil = new Map<string, number>();
 const timeoutStrikes = new Map<string, number>();
-const QUOTA_SKIP_MS = 10 * 60 * 1000;
+const PROVIDER_SKIP_MS = 10 * 60 * 1000;
 
 function isProviderSkipped(provider: ModelProvider): boolean {
-  const until = quotaExhaustedUntil.get(provider.id);
+  const until = skippedUntil.get(provider.id);
   return typeof until === "number" && until > Date.now();
 }
 
 function skipProvider(provider: ModelProvider): void {
-  quotaExhaustedUntil.set(provider.id, Date.now() + QUOTA_SKIP_MS);
+  skippedUntil.set(provider.id, Date.now() + PROVIDER_SKIP_MS);
 }
 
 // An empty reply (the stream ended while the model was still thinking) is not a hard failure:
@@ -34,11 +34,6 @@ function noteProviderFailure(provider: ModelProvider, model: string, error: unkn
     timeoutStrikes.set(provider.id, strikes);
     if (strikes >= provider.skipAfterTimeouts(model, error.timeoutMs)) skipProvider(provider);
   }
-}
-
-function areCloudProvidersHardSkipped(providers: ModelProvider[], env: Record<string, string>): boolean {
-  const configured = providers.filter((provider) => provider.configured(env));
-  return configured.length > 0 && configured.every(isProviderSkipped);
 }
 
 /**
@@ -117,10 +112,6 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
   const errors: string[] = [];
   const providers = providersFor(env, step, withImages);
 
-
-  // 阶段级硬预算
-  // deadlineMs 限制所有提供方和重试的总耗时，避免逐次调用各自耗尽预算。
-
   const stageDeadlineMs = positiveMs(params.deadlineMs);
   const stageRemainingMs = () =>
     stageDeadlineMs === undefined ? undefined : stageDeadlineMs - Date.now();
@@ -142,12 +133,6 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
       elapsedMs: Date.now() - startTime,
     });
   };
-
-  if (areCloudProvidersHardSkipped(providers, env)) {
-    throw new ProviderFallbackError("所有备用模型均已调用失败，请检查模型配置或稍后重试", [
-      "configured cloud providers already skipped this process",
-    ]);
-  }
 
   /**
    * 调一次 provider 拿文本，本地 parse；若是坏 JSON，同 provider 再修一次（仅 1 次），
@@ -193,10 +178,6 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
     }, { signal, deadlineMs: stageDeadlineMs, timeoutMs, label: `${step} ${provider.id}:${model}` });
   };
 
-  /**
-   * 包装单个 provider 调用：start 日志 → 执行(+JSON repair retry) → complete/error 日志。
-   * 返回的 Promise<{ ok: true; result } | { ok: false; error }> 便于外层累积 errors 数组。
-   */
   const runOne = async (
     provider: ModelProvider,
     model: string
@@ -262,7 +243,7 @@ export async function callJson<T>(params: CallJsonParams): Promise<T> {
         break;
       }
       if (isProviderSkipped(provider)) {
-        errors.push(`[${provider.id}] 本进程已因额度耗尽跳过`);
+        errors.push(`[${provider.id}] 暂时跳过（额度、鉴权或超时）`);
         continue;
       }
       const model = provider.modelFor(env, step, withImages);
