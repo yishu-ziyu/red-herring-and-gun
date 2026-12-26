@@ -58,6 +58,7 @@ export function createRunService(store: RunStore) {
   }
 
   return {
+    activeCount: () => active.size,
     signalFor: (runId: string) => active.get(runId)?.signal,
     findExisting: store.findByIdempotencyKey,
     /** A created run owns the reservation; any other result returns it. */
