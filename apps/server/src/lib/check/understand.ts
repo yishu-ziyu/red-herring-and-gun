@@ -149,11 +149,15 @@ function compile(output: Reply, message: string, limits: Limits, today: string):
     const quote = findInMessage(message, raw.quote);
     if (!claim || !quote) throw new InvalidPlanError("Missing or ungrounded point");
     seen.add(claim);
-    const text = raw.kind === "question" && !/[?？]$/.test(claim)
+    // 明确让人在两个选项间选择的问句不含待判真的断言。原话与提炼后的问句都要保留选项。
+    const choice = /(?:是|属于|代表|指)[^？?。！!；;]{1,40}还是[^？?。！!；;]{1,40}[？?]$/u;
+    const kind = raw.kind === "fact" && quote.includes("还是") && choice.test(claim)
+      && !/无论|不论|不管|对吗|真的吗|是否属实/.test(quote) ? "question" : raw.kind;
+    const text = kind === "question" && !/[?？]$/.test(claim)
       ? claim.replace(/[。.]$/, "") + "？" : claim;
     const timeSensitive = isTimeSensitive(quote + " " + claim,
       raw.timeSensitive === true || (output.points.length === 1 && output.timeSensitive === true), today);
-    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind: raw.kind, main: raw.main, timeSensitive });
+    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind, main: raw.main, timeSensitive });
   }
   const [first, ...rest] = points;
   if (!first) throw new InvalidPlanError("Check requires a point");

@@ -5,7 +5,7 @@ import { canonicalizeUrl, isPublicHttpUrl } from "../publicWeb.js";
 import { callProvider, configuredProviders, type SearchSource } from "../search/providers.js";
 import { readPageText } from "../sourceContent.js";
 import { publicPlan, publicSearch, type PublicPlan } from "../search/publicSearch.js";
-import { bigrams, relevantPassage } from "./passage.js";
+import { bigrams, relevantPassage, searchWord } from "./passage.js";
 import type { Page } from "./types.js";
 
 /** 最多开几页；读到 enough 页后，剩下的慢网页只再等一小会儿。要查的点多，就多读几页。 */
@@ -34,6 +34,11 @@ const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^(
 function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], plan?: PublicPlan): Hit[] {
   const entities = plan?.entities ?? [];
   const keywords = plan?.keywords ?? [];
+  // 同站只取少量网页。英文标题命中点名对象时也应优先，不能只看目录返回次序。
+  const words = (text: string) => (text.toLowerCase().match(/[a-z0-9]+/g) ?? [])
+    .map(searchWord);
+  const names = [...new Set([plan?.subject ?? "", ...entities])]
+    .filter(name => /^[a-z][a-z0-9 -]{2,}$/i.test(name)).map(words);
   const topicPairs = bigrams(plan?.topic || "");
   const anchorPairs = [...new Set(keywords.flatMap(word => [...bigrams(word)]))];
   const constraints = new Set(focus.join(" ").match(/\d+(?:\.\d+)?(?:周岁|岁|元|年|月|日|毫克|克|%)/g) ?? []);
@@ -61,7 +66,13 @@ function rank(lists: SearchSource[][], have: Set<string>, focus: string[] = [], 
     });
   }
   const exact = new Set(entities.map(name => name.toLowerCase()));
-  for (const hit of byUrl.values()) if (exact.has(hit.title.toLowerCase())) hit.score += 0.5;
+  for (const hit of byUrl.values()) {
+    if (exact.has(hit.title.toLowerCase())) hit.score += 0.5;
+    else if (names.length) {
+      const title = new Set(words(hit.title));
+      if (names.some(name => name.every(word => title.has(word)))) hit.score += 0.35;
+    }
+  }
   const perSite = new Map<string, number>();
   return [...byUrl.values()].sort((a, b) => b.score - a.score).filter((hit) => {
     const host = hostOf(hit.url);
