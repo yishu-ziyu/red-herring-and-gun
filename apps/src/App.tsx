@@ -7,7 +7,7 @@ import { Button, Problem } from "@/components/ui";
 import { follow, isOver, loadRun, loadSamples, loadShare, type Run, type Snapshot } from "@/lib/api";
 import { navigate, useRoute, type Route } from "@/lib/route";
 
-type Loaded = { snapshot: Snapshot; run?: Run } | { error: string } | null;
+type Loaded = { snapshot: Snapshot; run?: Run; reconnecting?: boolean } | { error: string } | null;
 
 /** 打开一页要的数据；自己发起、还没查完的，接着跟。 */
 function useCheck(route: Route): Loaded {
@@ -18,6 +18,9 @@ function useCheck(route: Route): Loaded {
     if (route.view === "home") return;
     let alive = true;
     let stop = () => {};
+    let timer: number | undefined;
+    let delay = 2000;
+    const controller = new AbortController();
     const show = (next: Loaded) => { if (alive) setLoaded(next); };
     const open = async () => {
       if (route.view === "share") return show({ snapshot: await loadShare(route.id) });
@@ -25,23 +28,28 @@ function useCheck(route: Route): Loaded {
         const sample = (await loadSamples()).find((item) => item.id === route.id);
         return show(sample ? { snapshot: sample.snapshot } : { error: "没有这个例子" });
       }
-      let run = await loadRun(route.id);
+      const retry = () => {
+        if (!alive) return;
+        setLoaded((last) => last && "run" in last ? { ...last, reconnecting: true } : last);
+        timer = window.setTimeout(() => void open().catch(retry), delay);
+        delay = Math.min(delay * 2, 15000);
+      };
+      let run = await loadRun(route.id, controller.signal);
       show({ run, snapshot: run.snapshot });
       if (!alive || isOver(run.status)) return;
       stop = follow(run, (change) => {
         run = { ...run, ...change };
         show({ run, snapshot: run.snapshot });
-      }, () => { if (alive) window.setTimeout(() => { if (alive) void open().catch(() => {}); }, 2000); });
+      }, retry, () => { delay = 2000; });
     };
     open().catch((error: Error) => show({ error: error.message }));
-    return () => { alive = false; stop(); };
+    return () => { alive = false; window.clearTimeout(timer); controller.abort(); stop(); };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return loaded;
 }
 
 export default function App() {
   const route = useRoute();
-  const loaded = useCheck(route);
   const [history, setHistory] = useState(false);
   return (
     <>
@@ -55,7 +63,17 @@ export default function App() {
         </div>
       </header>
       {route.view === "home" ? <Home /> : null}
-      {route.view !== "home" && !loaded ? <p role="status" className="mx-auto max-w-[752px] px-4 py-12 text-sm text-soft">正在读取核查记录…</p> : null}
+      {route.view !== "home" ? <RecordPage key={route.view + "/" + route.id} route={route} /> : null}
+      <History open={history} onClose={() => setHistory(false)} />
+    </>
+  );
+}
+
+function RecordPage({ route }: { route: Route }) {
+  const loaded = useCheck(route);
+  return (
+    <>
+      {!loaded ? <p role="status" className="mx-auto max-w-[752px] px-4 py-12 text-sm text-soft">正在读取核查记录…</p> : null}
       {loaded && "error" in loaded ? (
         <main className="mx-auto flex max-w-[720px] flex-col items-start gap-4 px-4 pt-10">
           <Problem>{loaded.error}</Problem>
@@ -63,7 +81,6 @@ export default function App() {
         </main>
       ) : null}
       {loaded && "snapshot" in loaded ? <CheckPage key={"run" in loaded ? loaded.run?.runId : route.view} {...loaded} /> : null}
-      <History open={history} onClose={() => setHistory(false)} />
     </>
   );
 }
