@@ -109,7 +109,7 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
     points: verdicts,
     quotesFailed: lostQuotes.size > 0,
     lostQuotes: [...lostQuotes],
-    nextQueries: draft.next_queries.map((q) => q.trim()).filter(Boolean).slice(0, 3),
+    nextQueries: [...new Set(draft.next_queries.map((q) => q.trim()).filter(Boolean))].slice(0, 3),
   };
 }
 
