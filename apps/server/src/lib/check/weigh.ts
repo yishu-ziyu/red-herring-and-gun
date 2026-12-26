@@ -70,7 +70,7 @@ const system = `有人收到一段话，想知道能不能信。你对着查到�
 每点的 label：
 true 主要意思对；mostly-true 大意对，没提例外、条件，或细节有出入；partly-true 有对有错；exaggerated 有这回事，但原话自己把程度、范围、后果或把握说大了；false 主要意思不对；disputed 分量相当的来源互相矛盾；unresolved 材料不够。
 
-evidence：每点最多 3 条，先放最能定这一点的。quote 从那份材料里逐字抄一句，10 到 80 字，不改字、不拼接、不加省略号。stance 是这句话对这一点的作用：supports、refutes、background。
+evidence：每点最多 3 条，先放最能定这一点的。quote 从那份材料里逐字抄一句，中文尽量控制在 10 到 80 字，英文尽量不超过 40 个词。保留能明确对象和关系的完整短句，不改字、不拼接、不加省略号。stance 是这句话对这一点的作用：supports、refutes、background。
 reason：一句话说为什么这么判，30 字以内。
 missing：缺什么才能判得更死；不缺就留空。
 act：这一点明着叫人做、或叫人别做的那件事，10 字以内；只是在说一件事，没叫人做什么，写“无”。
