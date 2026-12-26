@@ -126,6 +126,8 @@ const SnapshotSchema = Type.Object(
     /** 有一部分没读出来或没查到时，页面上要写明的那句话。 */
     notice: Type.Optional(Type.String()),
     question: Type.Optional(Type.String()),
+    /** 退次超限时记录本次待补充或取消是否实际扣除了次数，避免页面误承诺不扣次。 */
+    quotaCharged: Type.Optional(Type.Boolean()),
     activity: Type.Optional(oneOf("search", "review", "supplement", "recheck")),
     timeSensitive: Type.Optional(Type.Boolean()),
     claims: Type.Array(ClaimSchema),

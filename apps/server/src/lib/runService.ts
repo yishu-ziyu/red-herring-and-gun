@@ -16,13 +16,19 @@ export function hashRunInput(message: string, extras: unknown): string {
 }
 
 /** 没跑完的最后一帧：已经读到的网页都留着，没判断完的点标成中断。 */
-function interrupted(last: InvestigationSnapshot | undefined, message: string, reason: InterruptionReason | undefined): InvestigationSnapshot {
+function interrupted(
+  last: InvestigationSnapshot | undefined,
+  message: string,
+  reason: InterruptionReason | undefined,
+  quotaCharged = false,
+): InvestigationSnapshot {
   const base = last && last.phase !== "complete" && !last.conclusion ? last : { schemaVersion: 1 as const, originalClaim: message, claims: [], sources: [] };
   return {
     ...base,
     phase: "interrupted",
     claims: base.claims.map((claim) => (claim.progress === "complete" ? claim : { ...claim, progress: "interrupted" as const })),
     ...(reason ? { interruptionReason: reason } : {}),
+    ...(quotaCharged ? { quotaCharged: true } : {}),
   };
 }
 
@@ -111,6 +117,9 @@ export function createRunService(store: RunStore) {
       if (current.status === "cancelling") ending = { outcome: "cancelled", reason: "cancelled", message: ending.message };
       const { outcome } = ending;
       const status = RUN_FINAL_STATUS[outcome];
+      const quotaCharged =
+        (outcome === "clarify" || outcome === "cancelled") &&
+        Boolean(reservations.get(runId)?.willCharge(outcome));
       let snapshot: InvestigationSnapshot;
       if (outcome === "completed" || outcome === "reused") {
         snapshot = validateInvestigationSnapshot(ending.snapshot);
@@ -119,9 +128,14 @@ export function createRunService(store: RunStore) {
       } else if (outcome === "clarify") {
         const received = current.snapshot;
         if (!received || received.phase !== "received" || received.claims.length || received.conclusion) throw new Error("Cannot clarify after investigation");
-        snapshot = validateInvestigationSnapshot({ ...received, phase: "clarify", question: ending.question });
+        snapshot = validateInvestigationSnapshot({
+          ...received,
+          phase: "clarify",
+          question: ending.question,
+          ...(quotaCharged ? { quotaCharged: true } : {}),
+        });
       } else {
-        snapshot = interrupted(current.snapshot ?? undefined, ending.message, ending.reason);
+        snapshot = interrupted(current.snapshot ?? undefined, ending.message, ending.reason, quotaCharged);
       }
       commit(runId, {
         status, snapshot, publication: status === "completed" ? "final" : "partial",
