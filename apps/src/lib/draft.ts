@@ -3,7 +3,7 @@ import type { Run } from "./api";
 import { messageOf } from "./present";
 
 type Input = { text: string; images: File[] };
-type Draft = Input & { editing?: string; snapshotOnly?: boolean; busy?: boolean; error?: string };
+type Draft = Input & { editing?: string; snapshotOnly?: boolean; question?: string; busy?: boolean; error?: string };
 
 // 仅保存在当前文档内。分享、示例和浏览器历史都不携带输入。
 const originals = new Map<string, Input>();
@@ -33,7 +33,7 @@ export function editRun(run: Run) {
   if (!draft.editing) saved = draft;
   const input = originals.get(run.runId);
   const text = messageOf(run.snapshot.originalClaim);
-  publish({ ...input ?? { text: text === "（图片）" ? "" : text, images: [] }, editing: run.runId, snapshotOnly: !input });
+  publish({ ...input ?? { text: text === "（图片）" ? "" : text, images: [] }, editing: run.runId, question: run.snapshot.question, snapshotOnly: !input });
   return true;
 }
 

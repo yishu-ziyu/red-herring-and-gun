@@ -21,7 +21,7 @@ const toDataUrl = (file: File) => new Promise<string>((resolve, reject) => {
 });
 
 export function Home() {
-  const { text, images, editing, snapshotOnly, busy, error } = useDraft();
+  const { text, images, editing, snapshotOnly, question, busy, error } = useDraft();
   const [previews, setPreviews] = useState<string[]>([]);
   const setError = (error: string) => updateDraft({ error });
   const [quota, setQuota] = useState<Quota | null>(null);
@@ -75,7 +75,7 @@ export function Home() {
       >
         {editing ? (
           <div className="mb-2 flex items-center justify-between gap-2 text-sm text-soft">
-            <p role="status">{snapshotOnly ? "仅带回记录中的文字，可能是识别结果或网页标题。原图请重新添加。" : "编辑后会重新核查，原记录保留。"}</p>
+            <p role="status" id="edit-hint">{question ? <strong className="block text-ink">{question}</strong> : null}{snapshotOnly ? "仅带回记录中的文字，可能是识别结果或网页标题。原图请重新添加。" : "编辑后会重新核查，原记录保留。"}</p>
             <Button look="quiet" disabled={busy} onClick={cancelEdit}>取消编辑</Button>
           </div>
         ) : null}
@@ -83,6 +83,7 @@ export function Home() {
           readOnly={busy}
           ref={box}
           aria-label="要查的内容"
+          aria-describedby={editing ? "edit-hint" : undefined}
           autoFocus={MOUSE}
           placeholder={MOUSE ? "粘贴到这里，截图也可以直接粘贴或拖进来" : "长按这里粘贴"}
           value={text}

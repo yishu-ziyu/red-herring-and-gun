@@ -6,10 +6,13 @@ type Topics = {
   zh: string;
   en: string;
   subject: string;
+  timeSensitive: boolean;
+  topic: string;
+  phrase?: string;
 };
 
 const ready = Symbol("validated public topics");
-export type PublicPlan = Readonly<Topics> & { readonly entities: readonly string[]; readonly [ready]: true };
+export type PublicPlan = Readonly<Topics> & { readonly entities: readonly string[]; readonly keywords: readonly string[]; readonly [ready]: true };
 
 /** 入口与实际发往目录的词使用同一套清洗，避免有计划却发不出任何请求。 */
 export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[] }, queries: string[]): PublicPlan | undefined {
@@ -20,7 +23,30 @@ export function publicPlan(raw: Partial<Topics> & { entities?: readonly string[]
   const en = topic(raw.en) || candidates.find(q => /^[a-z][a-z0-9 -]*$/i.test(q)) || subject;
   if (!zh && !en) return undefined;
   const entities = [...new Set((raw.entities?.length ? raw.entities : [subject]).map(topic).filter(q => /\p{L}/u.test(q)))].slice(0, 3);
-  return { field, zh, en, subject, entities, [ready]: true };
+  // 搜索服务失效时，两个拆开的英文名词可能对应一个合写的条目。只尝试与实体开头一致的短词。
+  const parts = en.split(" ");
+  if (parts.length > 1 && /^[a-z]{3,12}$/i.test(parts[1]) && /^[a-z]{3,12}$/i.test(parts[0])
+      && entities.some(e => e.toLowerCase() === parts[0].toLowerCase())) {
+    const joined = (parts[0] + parts[1]).toLowerCase();
+    const compound = subject.toLowerCase() === parts.slice(0, 2).join(" ").toLowerCase() || candidates.some(q => q.toLowerCase().includes(joined));
+    if (compound && !entities.some(e => e.toLowerCase() === joined)) entities.push(joined);
+  }
+  // 目录常把日期当成最重要的词。保留原检索条件给正文排序，另找跨查询重复的主题词。
+  const counts = new Map<string, number>();
+  for (const q of [zh, ...candidates]) {
+    for (const term of new Set(q.split(" "))) {
+      if (!/^\p{Script=Han}{2,10}$/u.test(term) || /^(?:最新|国家|全国|政策|规定|新规|官方|通知|公告|原文|新闻|辟谣|真假|核实|核查|是否|可以|必须|什么|中国|事实|要求|时间|现在|开始|明年|今年|不能)$/.test(term)) continue;
+      counts.set(term, (counts.get(term) ?? 0) + 1);
+    }
+  }
+  const key = topic(raw.topic);
+  // 新闻标题常使用紧凑的业务名，不能把前两个词（可能互为同义词）当作唯一入口。
+  const phrases = [...counts.keys()].filter(term => term.length >= 4 && term !== key && !/规定|通知|政策|宣布|最新|官方|要求|中国|国家|咨询|核实/.test(term));
+  const weight = (s: string) => [...counts.keys()].filter(k => s.includes(k) && s !== k).length + (counts.get(s) ?? 0);
+  const phrase = phrases.sort((a, b) => weight(b) - weight(a))[0];
+  const keywords = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!).slice(0, 5);
+  for (const word of [key, phrase]) if (word && !keywords.includes(word)) keywords.push(word);
+  return { field, zh, en, subject, entities, topic: key, phrase, keywords, timeSensitive: !!raw.timeSensitive, [ready]: true };
 }
 
 type Link = SearchSource;
@@ -55,7 +81,7 @@ async function news(query: string, signal: AbortSignal): Promise<Link[]> {
     if (title && /^https:\/\/[\w.-]+\.cctv\.com\/\d{4}\/\d+\/\d+\/ARTI\w+\.shtml$/i.test(url)) out.push({ title, url });
   }
   if (!out.length && !/没有找到|未找到|没有搜到|抱歉|web_content_\d+/.test(html)) throw new Error("无法读取新闻列表");
-  return out.slice(0, 5);
+  return out.slice(0, 10);
 }
 
 async function encyclopedia(lang: "zh" | "en", query: string, signal: AbortSignal): Promise<Link[]> {
@@ -106,13 +132,21 @@ export async function publicSearch(plan: PublicPlan, signal: AbortSignal): Promi
   const jobs: [string, Promise<Link[]>][] = [];
   if (plan.field === "health" && subject) jobs.push(["MedlinePlus", medicine(subject, signal)]);
   if (plan.field === "health" && en) jobs.push(["Europe PMC", studies(en, signal)]);
-  if (plan.field === "space" && en) jobs.push(["NASA", space(en, signal)]);
+  if (plan.field === "space") {
+    for (const q of new Set([en, subject || plan.entities[0]])) if (q) jobs.push(["NASA", space(q, signal)]);
+  }
   if (zh) {
-    const [name, ...conditions] = zh.split(" ");
-    // 长查询容易漏掉同时包含金额和年龄的报道，优先分开搜最重要的两个条件。
-    const numbers = conditions.filter(c => /\d/.test(c));
-    const newsQueries = numbers.length ? numbers.slice(0, 2).map(c => `${name} ${c}`) : [zh];
-    for (const q of new Set(newsQueries)) jobs.push(["央视网", news(q, signal)]);
+    const [first, second] = plan.keywords;
+    // 长查询容易被地名和发布日期主导。先检索业务名及其短词，再加入完整条件。
+    const newsQueries = new Set([plan.topic, zh]);
+    if (!plan.timeSensitive && first && plan.keywords[2]) newsQueries.add(first + " " + plan.keywords[2]);
+    if (plan.timeSensitive) {
+      if (plan.phrase) newsQueries.add(plan.phrase);
+      if (plan.topic.length > 4) newsQueries.add(plan.topic.slice(0, 4));
+      if (!plan.topic && first) newsQueries.add(first);
+    }
+    if (first && second) newsQueries.add([first, second].join(" "));
+    for (const q of [...newsQueries].slice(0, 5)) if (q) jobs.push(["央视网", news(q, signal)]);
     jobs.push(["中文百科", encyclopedia("zh", zh, signal)]);
   }
   if (en) jobs.push(["英文百科", encyclopedia("en", en, signal)]);

@@ -5,7 +5,7 @@ import type { FinalStatus } from "../../../../shared/run.js";
 export type RunEnding = { message: string } & (
   | { outcome: "completed"; snapshot: InvestigationSnapshot }
   | { outcome: "reused"; snapshot: InvestigationSnapshot }
-  | { outcome: "clarify" }
+  | { outcome: "clarify"; question: string }
   | { outcome: "cancelled"; reason: "cancelled" }
   | { outcome: "timed-out"; reason: "timed-out" }
   | { outcome: "server-error"; reason: Exclude<InterruptionReason, "cancelled" | "timed-out"> }

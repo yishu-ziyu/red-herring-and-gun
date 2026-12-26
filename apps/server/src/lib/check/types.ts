@@ -8,7 +8,7 @@ export type Point = { id: string; quote: string; claim: string; kind: PointKind;
 
 type Points = { points: [Point, ...Point[]]; notice?: string };
 export type Understanding =
-  | { kind: "clarify" }
+  | { kind: "clarify"; question: string }
   | (Points & { kind: "local" })
   | (Points & { kind: "search"; queries: [string, ...string[]]; plan: import("../search/publicSearch.js").PublicPlan });
 
@@ -27,9 +27,9 @@ export type Page = {
 };
 
 export type Stance = "supports" | "refutes" | "background";
-export type Evidence = { page: Page; quote: string; stance: Stance };
+export type Evidence = { page: Page; quote: string; stance: Stance; facts?: number[] };
 
-export type PointVerdict = { point: Point; label: LabelKey; reason: string; evidence: Evidence[]; missing: string; harm?: Harm };
+export type PointVerdict = { point: Point; label: LabelKey; reason: string; evidence: Evidence[]; missing: string; calculation?: { equation: string; basis: string }; harm?: Harm };
 
 export type Verdict = {
   label: LabelKey;
@@ -41,6 +41,7 @@ export type Verdict = {
   advice: string;
   points: PointVerdict[];
   nextQueries: string[];
+  topics?: string[];
   /** 模型下了判断，但抄来的原句在网页里找不到，被退回查不清。 */
   quotesFailed: boolean;
   /** 找不到的那几句，重抄时告诉模型。 */
