@@ -55,10 +55,14 @@ export function createRunRecorder(runId: string): RunRecorder {
     getMaterial,
     validateSnapshot(snapshot, options = {}) {
       guard(() => {
+        const verified = new Map<string, RecordedMaterial>();
         const required = (id: string) => {
+          const cached = verified.get(id);
+          if (cached) return cached;
           const material = getMaterial(id);
           if (!material) throw new Error("Referenced material is not part of this run");
           if (createHash("sha256").update(material.content).digest("hex") !== material.contentHash) throw new Error("Material content hash mismatch");
+          verified.set(id, material);
           return material;
         };
         const sameUrl = (material: RecordedMaterial, url: string) => {
