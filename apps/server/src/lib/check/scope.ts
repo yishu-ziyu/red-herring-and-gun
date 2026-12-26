@@ -84,10 +84,10 @@ export function sameDayNotice(point: Point, { page, quote }: Evidence, today: st
 export function periodOf(point: Point, item: Evidence, today: string) {
   const asked = point.quote + " " + point.claim;
   const currentYear = Number(today.slice(0, 4));
-  if (!scopedPoint(point)) return { historic: false, gap: "", standing: false };
+  if (!scopedPoint(point)) return { historic: false, gap: "", standing: 0 };
   const comparison = comparedYears(point.quote, currentYear);
   const year = requestedYear(asked, currentYear, !!point.timeSensitive);
-  if (!year && !comparison.length) return { historic: false, gap: "", standing: false };
+  if (!year && !comparison.length) return { historic: false, gap: "", standing: 0 };
   // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
   const years = new Set(asked.match(/(?:19|20)\d{2}(?=年)/g));
   const choice = point.kind === "question" && years.size > 1 && /还是|抑或|哪(?:一)?年|或是|\bor\b/i.test(asked);
@@ -96,16 +96,16 @@ export function periodOf(point: Point, item: Evidence, today: string) {
   // 单次事件的日期可被纠正。两份不同年份的临时安排并不互相否定。
   if (corrects && !comparison.length && !occasions.test(asked) && !askingNow.test(asked)) {
     const cited = item.quote.match(/(?:19|20)\d{2}(?=年|[./-]\d)/);
-    if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "", standing: false };
+    if (cited && (choice || milestone.test(item.quote))) return { historic: Number(cited[0]) < currentYear, gap: "", standing: 0 };
   }
   const targets = comparison.length ? comparison : [year!];
   const notice = sameDayNotice(point, item, today);
   const matches = targets.filter(y => namesYear(item.quote, y, item.page.date) || notice?.year === y);
   // 问某年适用的长期条文时，条文公布在前、没写那一年也可能有效，留给复核确认。逐年变化的安排不在此列。
-  const standing = !matches.length && !comparison.length && !occasions.test(asked) && !temporary.test(item.quote) && !changing.test(item.quote) &&
+  const rule = !matches.length && !comparison.length && !occasions.test(asked) && !temporary.test(item.quote) && !changing.test(item.quote) &&
     !/(?:19|20)\d{2}年/.test(item.quote) && !!item.page.date && Number(item.page.date.slice(0, 4)) <= year!;
   return {
-    standing,
+    standing: rule ? year! : 0,
     historic: matches.length > 0 && matches.every(y => y < currentYear) && !askingNow.test(asked),
     gap: matches.length ? "" : `还缺直接写明 ${targets.join("、")} 年安排的公告，其他年份的材料只能作参考。`,
   };

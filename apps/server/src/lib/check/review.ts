@@ -234,6 +234,9 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       if (!quantitiesMatch(facts[i], denies ? [...earlier, ...evidence] : evidence)) {
         // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
         const confirmedDate = evidence.some(e => {
+          // 上面已确认是所问那年适用的长期条文，只免去那一年，其他数字照样核对。
+          const { standing } = periodOf(row.point, e, ctx.today);
+          if (standing) return quantitiesMatch(facts[i].split(`${standing}年`).join(""), evidence);
           const date = sameDayNotice(row.point, e, ctx.today);
           if (!date) return false;
           const full = `${date.year}年${date.when}`;
