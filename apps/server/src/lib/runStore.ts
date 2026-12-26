@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import type { DatabaseSync } from "node:sqlite";
 import { openDatabase, REUSE_CLAIM_SQL } from "./sqliteStore.js";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
-import { ACTIVE_STATUSES, isOver, type HistoryRow, type RunStatus } from "../../../shared/run.js";
+import { FINAL_STATUSES, isOver, type HistoryRow, type RunStatus } from "../../../shared/run.js";
 
 /** follow-up 只在旧记录里出现。 */
 type RunKind = "initial" | "follow-up" | "recheck";
@@ -251,7 +251,7 @@ function createRunStore(db: DatabaseSync) {
     },
     markInterruptedOnBoot(lastSnapshotOf: (run: RunRecord) => InvestigationSnapshot, now = Date.now()): number {
       return transaction(() => {
-        const rows = db.prepare(`SELECT * FROM runs WHERE status IN (${ACTIVE_STATUSES.map(() => "?").join(",")})`).all(...ACTIVE_STATUSES) as RunRow[];
+        const rows = db.prepare(`SELECT * FROM runs WHERE status NOT IN (${FINAL_STATUSES.map(() => "?").join(",")})`).all(...FINAL_STATUSES) as RunRow[];
         for (const row of rows) {
           const current = toRecord(row);
           const snapshot = lastSnapshotOf(current);

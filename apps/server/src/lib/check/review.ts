@@ -21,7 +21,7 @@ const schema = {
     scopes: {
       type: "array", items: {
         type: "object", properties: {
-          id: { type: "integer", minimum: 0 }, region: { type: "string" }, lasting: { type: "boolean" }, counter: { type: "string" },
+          id: { type: "integer", minimum: 0 }, region: { type: "string" }, covers: { type: "boolean" }, lasting: { type: "boolean" }, counter: { type: "string" },
         }, required: ["id", "region", "lasting"],
       },
     },
@@ -56,7 +56,7 @@ complete 仅当选中的原句合起来能证实本点 facts 的每个事实，�
 当 requireCounter 为真，必须从直接引文逐字复制反例或明确否定原命题的短语到 counter。只说明“通常、主要”不能证明某个具体例外确实存在；找不到例外时留空并说明缺口。
 当 requireEvent 为真，event 要从同时写有答案年份的同一条引文逐字抄出所问事件的动作短语，不带年份。日期对应不同事件或只有准备阶段时留空并拒绝。
 current 为每点单独核对所问时间和地区。只问过去某时是否发生过时，核实当时的事实即可，无须证明今天仍有效。问首次实施、颁布等事件的日期时，其他年份的直接原文可用来纠正日期。反过来问至今是否可用，过去实施过不能单独证明当前仍可用。已经生效且没有到期、调整或失效迹象的长期规定可用，不能只因网页较早否定。非时效点填 true。不得把地方例子当全国规则，未指明城市时也不得默认用户在报道中的城市。核对分句的所有条件，不能用只说明缴费年限的引文证明停保时间。不同年份的节日、批次、票价、临时通知、预告不能说明本次安排。检查不通过的分句 proof 必须为空，并说明缺口。
-scopes 对每个标有 checkScope 的点，逐条列出它使用的每条引文的全局 id、region、lasting、counter。只有该条原句本身写明地点、适用条件并独立推翻全称说法时，把完整反例逐字填进 scopes[].counter，否则留空。同页不同句也须分别核对。region 只填原文限定的具体地方名称（包括标题或上下文里的“本市”所指），当地媒体转载全国政策不算地方限定，全国性或不限地区的原句留空。只限地方且地点不明填“当地”。lasting 只在原句确证已经生效、没有注明到期的长期规定，或稳定事实、历史事实时为 true。具体收费、班次、年度活动、试点、名额、预告、草案、未确认是否实施的报道都填 false。根据规定本身的适用期判断，不因管理对象的名称包含“临时”就认为规定短期有效。没有需要检查的引文时 scopes 填 []。
+scopes 对每个标有 checkScope 的点，逐条列出它使用的每条引文的全局 id、region、covers、lasting、counter。只有该条原句本身写明地点、适用条件并独立推翻全称说法时，把完整反例逐字填进 scopes[].counter，否则留空。同页不同句也须分别核对。region 只填原文限定的具体地方名称（包括标题或上下文里的“本市”所指），当地媒体转载全国政策不算地方限定，全国性或不限地区的原句留空。只限地方且地点不明填“当地”。covers 表示该地方的规定是否管得到本点所问的地点：所问地点就是该地或在该地辖区内（如问广州，原文是广东省的规定）填 true；问的是别处、上级地区或全国，或没写明地点，填 false；region 留空时填 false。lasting 只在原句确证已经生效、没有注明到期的长期规定，或稳定事实、历史事实时为 true。具体收费、班次、年度活动、试点、名额、预告、草案、未确认是否实施的报道都填 false。根据规定本身的适用期判断，不因管理对象的名称包含“临时”就认为规定短期有效。没有需要检查的引文时 scopes 填 []。
 复核缩短后的理由时，不能删掉适用地区、时间、否定、对象或风险条件。若有任何操作指导没有原句支持，或遗漏会影响安全的前提，advice 与 twist 均填 false。
 最后分别审查 advice 和 twist。每一项中所有确定陈述都能由已通过的原句推出才填 true。只要夹带引文未给出的日期、动作、数字、办理渠道、限定或额外推论，该项就填 false。缺证时 queries 给一到三条换个找法的公开主题检索词，排除个人信息和链接。`;
 
@@ -166,8 +166,8 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
     }
     for (const e of row.evidence) {
       if (e.stance === "background") continue;
-      const { gap } = periodOf(row.point, e, ctx.today);
-      if (gap) {
+      const { gap, standing } = periodOf(row.point, e, ctx.today);
+      if (gap && !standing) {
         e.stance = "background";
         row.missing = gap;
       }
@@ -234,6 +234,9 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
       if (!quantitiesMatch(facts[i], denies ? [...earlier, ...evidence] : evidence)) {
         // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
         const confirmedDate = evidence.some(e => {
+          // 上面已确认是所问那年适用的长期条文，只免去那一年，其他数字照样核对。
+          const { standing } = periodOf(row.point, e, ctx.today);
+          if (standing) return quantitiesMatch(facts[i].split(`${standing}年`).join(""), evidence);
           const date = sameDayNotice(row.point, e, ctx.today);
           if (!date) return false;
           const full = `${date.year}年${date.when}`;
