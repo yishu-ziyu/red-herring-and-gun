@@ -3,7 +3,7 @@ import { callJson } from "../providerRouter.js";
 import type { PointVerdict, Evidence } from "./types.js";
 import type { Draft } from "./weigh.js";
 import { bigrams } from "./passage.js";
-import { currentSource, scopedPoint, scopeGap, type SourceScope } from "./scope.js";
+import { currentSource, sameDayNotice, scopedPoint, scopeGap, type SourceScope } from "./scope.js";
 
 export type ReviewContext = ExecutionBudget & {
   env: Record<string, string>;
@@ -211,7 +211,16 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
         if (problem) { scopeIssue = problem; return []; }
       }
       const evidence = cited.map(x => x.e);
-      if (!quantitiesMatch(facts[i], evidence)) { unverifiedValue = true; return []; }
+      if (!quantitiesMatch(facts[i], evidence)) {
+        // 只核销与同日通告完全对应的年份，月日、数量、金额和其他条件仍按原句核对。
+        const confirmedDate = evidence.some(e => {
+          const date = sameDayNotice(row.point, e, ctx.today);
+          if (!date) return false;
+          const full = `${date.year}年${date.when}`;
+          return facts[i].includes(full) && quantitiesMatch(facts[i].replace(full, date.when), evidence);
+        });
+        if (!confirmedDate) { unverifiedValue = true; return []; }
+      }
       // 同语种并列项连一个有意义的相邻词都对不上时，不能拿第一项的引文兼作后一项的证明。“并非冲洗就没事”只是否定原话，不算并列项。
       if (i > 0 && !/^(?:但|所以|因此|而)?(?:并非|不等于|不代表|不能说明)/.test(facts[i]) && (/(?:或者?|以及|并且)/.test(row.reason) || i >= 2) && /\p{Script=Han}{4}/u.test(facts[i])
           && evidence.every(e => /\p{Script=Han}/u.test(e.quote))) {

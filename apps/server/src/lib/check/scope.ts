@@ -1,4 +1,5 @@
 import type { Evidence, Point } from "./types.js";
+import { dateFromUrl } from "../../../../shared/investigation/sourceDate.js";
 
 export type SourceScope = {
   id: number;
@@ -13,7 +14,7 @@ export function currentSource(page: Evidence["page"], today: string) {
   return Number.isFinite(age) && age >= -86_400_000 && age <= 365 * 86_400_000 && !page.site.endsWith(".wikipedia.org");
 }
 
-const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|交通管制|停运|暂停运营|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
+const policy = /政策|规定|通知|公告|执行|施行|补贴|待遇|医保|社保|工资|退休|登记|办理|收费|营业|票价|免签|免票|免费|限行|放假|通行|管制|停运|暂停.{0,14}运营|班次|申请|法规|报销|税|有效期|policy|regulation|benefits?|eligibility/i;
 const occasions = /元旦|春节|除夕|清明|劳动节|五一|端午|中秋|国庆|假期|暑运|春运|寒假|暑假|演出|赛事|节假日|活动|限行|班次|排班|票价|开放时间|holiday|schedule/i;
 const shortLived = /试点|试行期间|暂行至|临时|限时|本次|截至.{0,10}止|仅限.{0,8}期间|名额|调价|价格|票价|费率|班次|时刻表|营业时间|现任|征求意见|草案|拟于|有望|预计|pilot program|temporary|expires? on/i;
 
@@ -49,6 +50,20 @@ function namesYear(text: string, year: number, published: string) {
     (base - 1 === year && /去年|上年度|last year/i.test(text));
 }
 
+/** 用户已指明历史年份，同日发布的通告常省略年。网址、发布日期、正文的发布动作和引文月日须一致。 */
+export function sameDayNotice(point: Point, { page, quote }: Evidence, today: string) {
+  if (point.timeSensitive || askingNow.test(point.quote + point.claim) || !page.date || dateFromUrl(page.url) !== page.date) return;
+  const [year, month, day] = page.date.split("-").map(Number);
+  if (year >= Number(today.slice(0, 4)) || !point.quote.includes(`${year}年`)) return;
+  const when = `${month}月${day}日`;
+  const start = page.text.indexOf(quote);
+  if (start < 0 || !new RegExp(`(?<!\\d)${when}`).test(quote)) return;
+  const paragraph = page.text.slice(Math.max(0, start - 260), start + quote.length).split("\n").at(-1) ?? "";
+  if (/(?:19|20)\d{2}年|去年|明年|往年|回顾|追忆|纪念|曾经|当年|此前/.test(paragraph) || /回顾|往年|纪念|追忆/.test(page.title)) return;
+  if (!new RegExp(`(?<!\\d)${when}[^。；]{0,72}(?:发布|通报|宣布|发出通知|电[（(])`).test(paragraph)) return;
+  return { year, when };
+}
+
 // 区域只从明确的限制语提取，不把转载网站的所在地当作条文的适用地。
 function localRule(quote: string) {
   return /(?:^|[，。：“、；\s])(?:目前|现行|按照|根据|限于|仅限|在|自)?([\p{Script=Han}]{2,5}(?:市|省|自治区|特别行政区|县))(?=职工|居民|参保|办理|规定|实行|执行|实施|施行|适用|范围|医保|社保|政策|补贴|行政区域)/u.exec(quote)?.[1];
@@ -70,7 +85,7 @@ export function scopeGap(point: Point, item: Evidence, scope: SourceScope | unde
   }
   const year = requestedYear(asked, Number(today.slice(0, 4)), !!point.timeSensitive);
   // 年份必须落在引用原句上。标题中的年份不能替另一年的引文补条件。
-  const dated = year && namesYear(quote, year, page.date);
+  const dated = year && (namesYear(quote, year, page.date) || sameDayNotice(point, item, today)?.year === year);
   if (year && !dated) return `还缺直接写明 ${year} 年安排的公告，其他年份的材料只能作参考。`;
   if (!scope) return "还缺能确认适用时间和地区的依据。";
   if (/本市|我市|本省|我省|本县|我县|本区|我区/.test(quote) && !region) return "还缺明确当地适用范围的依据。";
