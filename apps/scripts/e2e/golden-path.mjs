@@ -92,7 +92,7 @@ async function checkInputClasses() {
     ['那件事后来……', 'clarify'],
     ['我觉得秋天最美。', 'opinion'],
     ['我昨天在家换了两次袜子。', 'uncheckable'],
-    ['Is Mars bigger than Earth?', 'answered', /火星.{0,12}(小|不比地球大|一半)|smaller|half/i],
+    ['Is Mars bigger than Earth?', 'answered', /火星[^。！？]*(?:比地球小|不比地球大|地球(?:直径)?的?(?:一半|约?半|5[0-5]%)|小于地球)|Mars[^.!?]*(?:smaller than Earth|half (?:the (?:diameter|size) of )?Earth)/i],
     ['地球比太阳大，月球比地球小。', 'partly-true'],
   ];
   for (const [input, expected, answer] of cases) {
