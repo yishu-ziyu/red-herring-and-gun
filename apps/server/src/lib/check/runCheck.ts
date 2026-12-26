@@ -3,7 +3,7 @@
  * 每走一步发一份快照。只有搜索整体不可用、模型整体不可用才算没查成；这两种情况抛错，不冒充“查不清”。
  */
 import type { InvestigationSnapshot } from "../../../../shared/investigation/schema.js";
-import type { ExecutionBudget } from "../executionBudget.js";
+import { withExecutionBudget, type ExecutionBudget } from "../executionBudget.js";
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
 import type { ReadInput } from "./readInput.js";
@@ -75,23 +75,33 @@ export async function runCheck(input: CheckInput): Promise<InvestigationSnapshot
   publish({ phase: "investigating" });
   await gather(queries, focus, linkedPages, ctx, keep);
   publish({ phase: "judging" });
-  const judge = async (lostQuotes: string[] = []) => {
-    const draft = await weigh(prompt, points, state.pages, today(), lostQuotes, ctx);
+  const judge = async (budget: typeof ctx, lostQuotes: string[] = []) => {
+    const draft = await weigh(prompt, points, state.pages, today(), lostQuotes, budget);
     note("weigh", draft);
     return verifyDraft(points, state.pages, draft);
   };
-  let verdict = await judge();
-  // 判断下了、原句却对不上网页：多半是抄错，告诉它哪几句找不到，重抄一次。
-  if (verdict.quotesFailed && timeLeft() > SECOND_ROUND_NEEDS_MS) verdict = preferVerdict(verdict, await judge(verdict.lostQuotes).catch(() => verdict));
+  let verdict = await judge(ctx);
+  if (timeLeft() <= SECOND_ROUND_NEEDS_MS) return finish(verdict);
+  // 重抄、补搜、补判共用一分钟，给最终快照留出余量。
+  const retry = { ...ctx, deadlineMs: Math.min(Date.now() + SECOND_ROUND_NEEDS_MS, (ctx.deadlineMs ?? Infinity) - 5_000) };
+  const canRetry = () => retry.deadlineMs - Date.now() > 15_000;
+  const budget = { ...retry, timeoutMs: SECOND_ROUND_NEEDS_MS, label: "补充核查" };
+  const rejudge = (lost?: string[]) => withExecutionBudget((signal) => judge({ ...retry, signal }, lost), budget);
+  if (verdict.quotesFailed) {
+    verdict = preferVerdict(verdict, await rejudge(verdict.lostQuotes).catch(() => verdict));
+    input.signal?.throwIfAborted();
+  }
 
   const undecided = verdict.label === "unresolved" || verdict.label === "disputed" || verdict.points.some((p) => p.point.main && p.label === "unresolved");
-  if (undecided && verdict.nextQueries.length && timeLeft() > SECOND_ROUND_NEEDS_MS) {
+  if (undecided && verdict.nextQueries.length && canRetry()) {
     const before = state.pages.length;
     publish({ phase: "investigating" });
     // 第二轮是加分项：搜不到、判不出，都退回第一轮的结果。
     try {
-      await gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], ctx, keep);
-      if (state.pages.length > before) verdict = preferVerdict(verdict, await judge());
+      await withExecutionBudget((signal) => gather(verdict.nextQueries, focus, [...linkedPages, ...state.pages], { ...retry, signal }, (page) => {
+        if (!signal.aborted) keep(page);
+      }), budget);
+      if (state.pages.length > before && canRetry()) verdict = preferVerdict(verdict, await rejudge());
     } catch (error) {
       input.signal?.throwIfAborted();
       console.warn("[check] 第二轮没有完成，用第一轮的结果", error);
