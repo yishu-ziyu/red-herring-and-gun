@@ -26,9 +26,15 @@ const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
   }
 };
 
+/** 主要的点都站得住，铺垫却查实是错的，就把错的那点也算进来。否则“电笔一亮说明漏电，会电死人”只剩后半句，会判成大体属实。 */
+function headline(points: PointVerdict[]): PointVerdict[] {
+  const upheld = points.filter(p => p.point.main).every(p => TRUEISH.has(p.label));
+  return points.filter(p => p.point.main || (upheld && p.point.kind === "fact" && p.label === "false"));
+}
+
 /** 整段的标签由各点推出。只有一点时就是那一点的标签。 */
 function wholeFrom(points: PointVerdict[]): LabelKey {
-  const main = points.filter((p) => p.point.main);
+  const main = headline(points);
   const labels = new Set((main.length ? main : points).map((p) => p.label));
   if (labels.size === 1) return [...labels][0]!;
   if (labels.has("unresolved") || labels.has("uncheckable")) return "unresolved";
@@ -114,7 +120,7 @@ function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source
 /** 只有可复核的分点可以进入摘要。补查不能用一份整段草稿覆盖已核实的其他点。 */
 export function fromPoints(points: PointVerdict[]): Verdict {
   const label = wholeFrom(points);
-  const main = points.filter(p => p.point.main);
+  const main = headline(points);
   const confirmed = main.filter(p => !["unresolved", "disputed", "uncheckable", "opinion"].includes(p.label));
   const facts = [...new Set(confirmed.map(p => p.reason).filter(Boolean))];
   const open = main.filter(p => p.label === "unresolved");
