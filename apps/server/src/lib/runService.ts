@@ -114,7 +114,7 @@ export function createRunService(store: RunStore) {
         if (!ending.snapshot) throw new Error("Final result has no recorded investigation");
         snapshot = validateInvestigationSnapshot(ending.snapshot);
         if (snapshot.phase !== "complete" || !snapshot.conclusion) throw new Error("Missing final conclusion");
-        createRunRecorder(runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
+        createRunRecorder(runId).validateSnapshot(snapshot);
       } else {
         snapshot = interrupted(current.snapshot ?? undefined, ending.message, status === "cancelled" ? "cancelled" : ending.reason);
       }

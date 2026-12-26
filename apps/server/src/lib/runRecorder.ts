@@ -32,7 +32,7 @@ function serializable(value: unknown): string {
 export interface RunRecorder {
   recordMaterial(input: { url?: string; kind: string; content: string; metadata?: Metadata }): string;
   getMaterial(materialId: string): RecordedMaterial | null;
-  validateSnapshot(snapshot: InvestigationSnapshot, options?: { requireEvidenceMaterials?: boolean }): void;
+  validateSnapshot(snapshot: InvestigationSnapshot): void;
   assertHealthy(): void;
 }
 
@@ -53,7 +53,7 @@ export function createRunRecorder(runId: string): RunRecorder {
   });
   return {
     getMaterial,
-    validateSnapshot(snapshot, options = {}) {
+    validateSnapshot(snapshot) {
       guard(() => {
         const verified = new Map<string, RecordedMaterial>();
         const required = (id: string) => {
@@ -80,7 +80,7 @@ export function createRunRecorder(runId: string): RunRecorder {
         for (const claim of snapshot.claims) {
           for (const evidence of claim.evidence) {
             if (!evidence.materialId) {
-              if (options.requireEvidenceMaterials && (evidence.role === "support" || evidence.role === "contradict")) throw new Error("Directional evidence has no saved material reference");
+              if (evidence.role === "support" || evidence.role === "contradict") throw new Error("Directional evidence has no saved material reference");
               if (evidence.quoteRange) throw new Error("Quote range has no material reference");
               continue;
             }
