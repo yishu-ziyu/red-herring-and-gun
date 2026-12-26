@@ -95,8 +95,9 @@ function createRunStore(db: DatabaseSync) {
   function appendEvents(run: RunRecord, payloads: Record<string, unknown>[], now: number): DurableRunEvent[] {
     const insert = db.prepare("INSERT INTO run_events (runId, eventSeq, payload, createdAt) VALUES (?, ?, ?, ?)");
     const events = payloads.map((payload, index) => {
-      const event = JSON.parse(json({ ...payload, runId: run.runId, eventSeq: run.lastEventSeq + index + 1, timestamp: now })) as DurableRunEvent;
-      insert.run(run.runId, event.eventSeq, JSON.stringify(event), now);
+      const encoded = json({ ...payload, runId: run.runId, eventSeq: run.lastEventSeq + index + 1, timestamp: now });
+      const event = JSON.parse(encoded) as DurableRunEvent;
+      insert.run(run.runId, event.eventSeq, encoded, now);
       return event;
     });
     if (events.length) db.prepare("UPDATE runs SET lastEventSeq = ?, updatedAt = ? WHERE runId = ?")
@@ -115,6 +116,7 @@ function createRunStore(db: DatabaseSync) {
         !["cancelling", "cancelled", "interrupted"].includes(String(event.status)))
     )) return { run: current, events: [] };
     const snapshot = input.snapshot ?? current.snapshot;
+    const encodedSnapshot = snapshot ? json(snapshot) : null;
     const revision = current.revision + (input.snapshot ? 1 : 0);
     let result: PublishedRunResult | undefined;
     if (input.publication) {
@@ -126,10 +128,10 @@ function createRunStore(db: DatabaseSync) {
         createdAt: now,
       };
       db.prepare("INSERT INTO run_results (resultId, runId, revision, kind, snapshot, createdAt) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(result.resultId, runId, result.revision, result.kind, json(snapshot), now);
+        .run(result.resultId, runId, result.revision, result.kind, encodedSnapshot, now);
     }
     db.prepare("UPDATE runs SET status = ?, snapshot = ?, revision = ?, resultId = ?, updatedAt = ? WHERE runId = ?")
-      .run(status, snapshot ? json(snapshot) : null, revision, result?.resultId ?? current.resultId, now, runId);
+      .run(status, encodedSnapshot, revision, result?.resultId ?? current.resultId, now, runId);
     const events = appendEvents(current, input.events, now);
     return { run: read(runId)!, events, ...(result ? { result } : {}) };
   }
