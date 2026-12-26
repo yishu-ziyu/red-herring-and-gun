@@ -25,6 +25,8 @@ type QuotaKind = "check" | "share";
 export type Reservation = {
   commit(): void;
   release(): void;
+  /** 预告该结局结算时是否会扣除额度（与 settle 同步一致，供写入页面提示）。 */
+  willCharge(outcome: RunOutcome): boolean;
   settle(outcome: RunOutcome): void;
 };
 
@@ -225,9 +227,20 @@ export function reserveCheckQuota(identity: GuestIdentity): CheckReserveResult {
   };
   const commit = once(() => finish(true));
   const release = once(() => finish(false));
+  const willCharge = (outcome: RunOutcome): boolean => {
+    if (outcome === "clarify" || outcome === "cancelled") {
+      rollDay();
+      const limit = ipFreeRefundLimit();
+      const refunds = ipRefunds.get(identity.ipKey);
+      const count = refunds?.day === activeDay ? refunds.count : 0;
+      return count >= limit;
+    }
+    return QUOTA_SETTLEMENT[outcome] === "commit";
+  };
   const reservation: Reservation = {
     commit,
     release,
+    willCharge,
     settle(outcome) {
       if (outcome === "clarify" || outcome === "cancelled") {
         rollDay();
@@ -275,10 +288,10 @@ export function reserveQuota(identity: GuestIdentity, kind: QuotaKind): Reservat
 
 /** 不计额度的占位（开发环境、运维旁路）：结算什么也不做。 */
 export function unmeteredReservation(): Reservation {
-  return settledOnce(() => {}, () => {});
+  return settledOnce(() => {}, () => {}, false);
 }
 
-function settledOnce(onCommit: () => void, onRelease: () => void): Reservation {
+function settledOnce(onCommit: () => void, onRelease: () => void, metered = true): Reservation {
   let settled = false;
   const once = (fn: () => void) => () => {
     if (settled) return;
@@ -290,6 +303,7 @@ function settledOnce(onCommit: () => void, onRelease: () => void): Reservation {
   return {
     commit,
     release,
+    willCharge: (outcome) => metered && QUOTA_SETTLEMENT[outcome] === "commit",
     settle: (outcome) => (QUOTA_SETTLEMENT[outcome] === "commit" ? commit() : release()),
   };
 }

@@ -57,7 +57,10 @@ export function CheckPage({ snapshot, run, reconnecting }: { snapshot: Snapshot;
         {clarify ? (
           <section data-clarify>
             <h1 className="text-lg font-semibold">{snapshot.question || "想核查的是哪句话？"}</h1>
-            <p className="mt-2 mb-4 text-base">原话已保留，补上缺少的信息就能继续。这次不扣次数。</p>
+            <p className="mt-2 mb-4 text-base">
+              原话已保留，补上缺少的信息就能继续。
+              {snapshot.quotaCharged ? "今天同一网络待补充或取消的免费退回已用完，这次计入 1 次额度。" : "这次不扣次数。"}
+            </p>
             <EditMessage run={run} />
           </section>
         ) : verdict && over ? <Result snapshot={snapshot} points={points} run={run} /> : over ? <Stopped snapshot={snapshot} points={points} run={run} /> : <Progress key={run.runId} snapshot={snapshot} points={points} run={run} />}
@@ -322,7 +325,10 @@ function Stopped({ snapshot, points, run }: { snapshot: Snapshot; points: PointV
     <>
       <section data-stopped>
         <h1 className="flex items-center gap-2 text-lg font-semibold"><Icon className="size-5 text-brand" aria-hidden />{why.title}</h1>
-        <p className="mt-2 text-base">{why.detail}</p>
+        <p className="mt-2 text-base">
+          {why.detail}
+          {snapshot.quotaCharged ? "今天同一网络待补充或取消的免费退回已用完，这次计入 1 次额度。" : ""}
+        </p>
         {run ? <Again run={run} label="再查一次" look="dark" /> : null}
       </section>
       <WorkSoFar points={points} read={read} />
