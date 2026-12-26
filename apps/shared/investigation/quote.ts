@@ -16,11 +16,14 @@ function folded(text: string): { chars: string; at: number[] } {
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i]!;
     if (/\s/.test(ch)) continue;
-    const norm = QUOTE_MARKS[ch] ?? ch.normalize("NFKC");
-    for (const c of norm) {
-      chars += c;
-      at.push(i);
+    // 只折叠宽度，避免把 10² 变成 102。数字之间保留分隔，不能把两列拼成一个数。
+    const norm = QUOTE_MARKS[ch] ?? (/[！-～｡]/.test(ch) ? ch.normalize("NFKC") : ch);
+    if (at[at.length - 1]! < i - 1 && /\d/.test(norm) && /\d/.test(chars[chars.length - 1]!)) {
+      chars += " ";
+      at.push(i - 1);
     }
+    chars += norm;
+    at.push(i);
   }
   return { chars, at };
 }
@@ -31,9 +34,16 @@ function locate(sentence: string, source: string, index: () => ReturnType<typeof
   const needle = folded(sentence.replace(/[。｡！？!?，,；;：:]+$/, "")).chars;
   if (!needle) return "";
   const hay = index();
-  const start = hay.chars.indexOf(needle);
-  if (start < 0) return "";
-  return source.slice(hay.at[start], hay.at[start + needle.length - 1]! + 1);
+  for (let start = hay.chars.indexOf(needle); start >= 0; start = hay.chars.indexOf(needle, start + 1)) {
+    const end = start + needle.length;
+    // 不能从负数、小数、百分数或更长数字中截出另一个数。后面可能还有完整匹配。
+    const left = hay.at[start]!;
+    const right = hay.at[end - 1]! + 1;
+    if (/^\d/.test(needle) && /(?:[\d０-９+＋−.．－-]|[\d０-９][,，])$/u.test(source.slice(Math.max(0, left - 2), left))) continue;
+    if (/\d$/.test(needle) && /^(?:[\d０-９%％‰²³]|[.,．，][\d０-９])/u.test(source.slice(right, right + 2))) continue;
+    return source.slice(left, right);
+  }
+  return "";
 }
 
 /** 和这一点共有的汉字数：模型抄了好几句时，用它挑出讲这一点的那一句。 */
