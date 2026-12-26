@@ -3,8 +3,10 @@ import type { LabelKey } from "./domain/labels.js";
 import type { InvestigationSnapshot } from "./investigation/schema.js";
 
 /** 这次运行开没开始、结没结束。查到哪一步看 snapshot.phase。 */
-export type RunStatus = "accepted" | "running" | "cancelling" | "completed" | "cancelled" | "interrupted";
-export const isOver = (status: RunStatus): boolean => status === "completed" || status === "cancelled" || status === "interrupted";
+export const ACTIVE_STATUSES = ["accepted", "running", "cancelling"] as const;
+export type FinalStatus = "completed" | "clarify" | "cancelled" | "interrupted";
+export type RunStatus = (typeof ACTIVE_STATUSES)[number] | FinalStatus;
+export const isOver = (status: RunStatus): status is FinalStatus => !ACTIVE_STATUSES.some((s) => s === status);
 
 export type RunView = { runId: string; status: RunStatus; createdAt: number; lastEventSeq: number; snapshot: InvestigationSnapshot };
 

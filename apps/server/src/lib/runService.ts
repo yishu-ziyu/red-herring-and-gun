@@ -58,6 +58,7 @@ export function createRunService(store: RunStore) {
   }
 
   return {
+    activeCount: () => active.size,
     signalFor: (runId: string) => active.get(runId)?.signal,
     findExisting: store.findByIdempotencyKey,
     /** A created run owns the reservation; any other result returns it. */
@@ -96,7 +97,7 @@ export function createRunService(store: RunStore) {
     },
     /** In-progress snapshots only; a run's last snapshot is published by end. */
     emitSnapshot(runId: string, snapshot: InvestigationSnapshot): void {
-      if (active.get(runId)?.signal.aborted !== false || snapshot.conclusion || snapshot.phase === "complete" || snapshot.phase === "interrupted") return;
+      if (active.get(runId)?.signal.aborted !== false || snapshot.conclusion || snapshot.phase === "complete" || snapshot.phase === "clarify" || snapshot.phase === "interrupted") return;
       commit(runId, { snapshot, events: [snapshotEvent(snapshot)] });
     },
     /**
@@ -107,16 +108,20 @@ export function createRunService(store: RunStore) {
     end(runId: string, ending: RunEnding): void {
       const current = store.get(runId);
       if (!current || isOver(current.status)) return;
-      const outcome = current.status === "cancelling" ? "cancelled" : ending.outcome;
+      if (current.status === "cancelling") ending = { outcome: "cancelled", reason: "cancelled", message: ending.message };
+      const { outcome } = ending;
       const status = RUN_FINAL_STATUS[outcome];
       let snapshot: InvestigationSnapshot;
-      if (status === "completed") {
-        if (!ending.snapshot) throw new Error("Final result has no recorded investigation");
+      if (outcome === "completed" || outcome === "reused") {
         snapshot = validateInvestigationSnapshot(ending.snapshot);
         if (snapshot.phase !== "complete" || !snapshot.conclusion) throw new Error("Missing final conclusion");
         createRunRecorder(runId).validateSnapshot(snapshot);
+      } else if (outcome === "clarify") {
+        const received = current.snapshot;
+        if (!received || received.phase !== "received" || received.claims.length || received.conclusion) throw new Error("Cannot clarify after investigation");
+        snapshot = validateInvestigationSnapshot({ ...received, phase: "clarify", question: ending.question });
       } else {
-        snapshot = interrupted(current.snapshot ?? undefined, ending.message, status === "cancelled" ? "cancelled" : ending.reason);
+        snapshot = interrupted(current.snapshot ?? undefined, ending.message, ending.reason);
       }
       commit(runId, {
         status, snapshot, publication: status === "completed" ? "final" : "partial",

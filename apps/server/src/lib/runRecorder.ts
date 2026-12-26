@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { InvestigationSnapshot } from "../../../shared/investigation/schema.js";
+import { calculate, calculateClause } from "./check/calculate.js";
+import { factsOf } from "./check/review.js";
 import { openDatabase } from "./sqliteStore.js";
 
 type Metadata = Record<string, unknown>;
@@ -77,7 +79,23 @@ export function createRunRecorder(runId: string): RunRecorder {
           sameUrl(material, source.url);
           if (source.excerptKind && source.excerptKind !== material.kind) throw new Error("Source kind differs from material kind");
         }
-        for (const claim of snapshot.claims) {
+        const computed = snapshot.claims.some(c => c.calculation) ? calculate(snapshot.originalClaim) : null;
+        if (computed && computed.length !== snapshot.claims.length) throw new Error("Calculation count differs from input");
+        for (const [i, claim] of snapshot.claims.entries()) {
+          if (claim.calculation) {
+            const span = claim.originalSpan;
+            const quote = span && snapshot.originalClaim.slice(span.start, span.end);
+            const row = computed?.[i] ?? (quote ? calculateClause(snapshot.originalClaim, quote) : undefined);
+            if (!row || row.label !== claim.label || row.reason !== claim.reason || row.calculation?.equation !== claim.calculation.equation ||
+              row.calculation?.basis !== claim.calculation.basis || claim.evidence.length) throw new Error("Calculation does not match input");
+          } else if ((snapshot.method ?? 0) >= 14 && claim.label && !["unresolved", "opinion", "uncheckable"].includes(claim.label)) {
+            const facts = factsOf(claim.reason ?? "");
+            const direct = claim.evidence.filter(e => e.role === "support" || e.role === "contradict");
+            if (!facts.length || !facts.every((_, j) => direct.some(e => e.facts?.includes(j))) ||
+              direct.some(e => !e.quote || !e.facts?.length || e.facts.some(j => j >= facts.length) || sources.get(e.sourceId)?.material === "user-intake")) {
+              throw new Error("Incomplete evidence coverage");
+            }
+          }
           for (const evidence of claim.evidence) {
             if (!evidence.materialId) {
               if (evidence.role === "support" || evidence.role === "contradict") throw new Error("Directional evidence has no saved material reference");

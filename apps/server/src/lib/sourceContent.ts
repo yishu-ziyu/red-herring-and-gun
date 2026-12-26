@@ -18,13 +18,28 @@ type Attempt = { ok: true; text: string; date?: string } | { ok: false; reason: 
 const ENTITIES: Record<string, string> = { nbsp: " ", ensp: " ", emsp: " ", thinsp: "", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ldquo: "“", rdquo: "”", lsquo: "‘", rsquo: "’", mdash: "—", hellip: "…", middot: "·" };
 function stripTags(html: string): string {
   return html
-    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/?(?:br|p|div|section|li|dt|dd|h[1-6]|blockquote|tr|td|th)\b[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, "")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&([a-z]+);/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? m)
     .replace(/[ \t　]+/g, " ")
     .trim();
+}
+
+// 只让最外层列表参与整块匹配，保留嵌套的条目和换行。否则第一个内层结束标签会截掉外层后续条目。
+function flattenLists(html: string) {
+  const stack: string[] = [];
+  return html.replace(/<(\/?)(ul|ol|dl)\b[^>]*>/gi, (tag, close, kind) => {
+    const name = kind.toLowerCase();
+    if (!close) {
+      stack.push(name);
+      return stack.length === 1 ? tag : "\n";
+    }
+    if (stack[stack.length - 1] !== name) return "\n";
+    stack.pop();
+    return stack.length ? "\n" : tag;
+  });
 }
 
 function extractArticleText(html: string): string {
@@ -40,7 +55,7 @@ function extractArticleText(html: string): string {
   const articles = body.match(/<article\b[^>]*>[\s\S]*?<\/article>/gi);
   const article = articles?.length === 1 && plain(articles[0]!).length >= SHORT_PAGE_CHARS ? articles[0]! : body;
   // 按整组判断导航，正文列表中也可能有带链接的短条目。
-  const content = article
+  const content = flattenLists(article)
     .replace(/<(section|div)\b[^>]*(?:role=["']navigation["']|(?:id|class)=["'](?:toc|table-of-contents)\b)[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<(ul|ol)\b([^>]*)>([\s\S]*?)<\/\1>/gi, (all, _tag, attrs, inner) => {
       if (/\b(?:nav|navigation|menu|breadcrumb|pagination|social|share)\b/i.test(attrs)) return "";
@@ -117,6 +132,9 @@ function failure(error: unknown, parent: AbortSignal): Attempt {
 function judgeContent(content: string): Attempt {
   if (ACCESS_WALL.test(content.slice(0, 3000))) return { ok: false, reason: "access-wall" };
   if (content.length < MIN_CONTENT_CHARS) return { ok: false, reason: "too-short" };
+  if (content.length < SHORT_PAGE_CHARS && /正在阅读[：:]|ICP备/.test(content) && !/[。！？]/.test(content)) {
+    return { ok: false, reason: "no-article" };
+  }
   return { ok: true, text: content };
 }
 
@@ -135,9 +153,9 @@ async function readDirect(url: string, parent: AbortSignal, retry = true): Promi
   }
 }
 
-async function readViaJina(url: string, parent: AbortSignal): Promise<Attempt> {
+async function readViaJina(url: string, parent: AbortSignal, timeoutMs = JINA_TIMEOUT_MS): Promise<Attempt> {
   try {
-    const res = await fetchPage(`https://r.jina.ai/${encodeURIComponent(url)}`, { signal: parent, timeoutMs: JINA_TIMEOUT_MS, maxBytes: JINA_MAX_BYTES, headers: { Accept: "text/plain" } });
+    const res = await fetchPage(`https://r.jina.ai/${encodeURIComponent(url)}`, { signal: parent, timeoutMs, maxBytes: JINA_MAX_BYTES, headers: { Accept: "text/plain" } });
     if (res.status < 200 || res.status >= 300) return { ok: false, reason: `HTTP ${res.status}` };
     const text = res.text;
     const returnedUrl = text.match(/^URL Source:\s*(https?:\/\/\S+)/m)?.[1];
@@ -159,7 +177,8 @@ export async function readPageText(url: string, signal: AbortSignal): Promise<Pa
   let content = direct.ok ? direct.text : "";
   // 直接读到的字太少，多半是正文靠脚本渲染；转读服务常能读到更多。
   if (content.length < SHORT_PAGE_CHARS) {
-    const reader = await readViaJina(url, signal);
+    // 有可读的短正文时，转读只是补充，避免它拖住所有已经成功的页面。
+    const reader = await readViaJina(url, signal, content ? 2_500 : JINA_TIMEOUT_MS);
     if (reader.ok && reader.text.length > content.length) content = reader.text;
   }
   if (!content) return null;

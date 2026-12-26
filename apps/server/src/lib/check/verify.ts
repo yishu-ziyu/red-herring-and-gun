@@ -3,8 +3,9 @@ import { labelText, type LabelKey } from "../../../../shared/domain/labels.js";
 import { quoteMatcher } from "../../../../shared/investigation/quote.js";
 import type { Evidence, Page, Point, PointVerdict, Verdict } from "./types.js";
 import type { Draft } from "./weigh.js";
+import { quantitiesMatch, reviewEvidence, type ReviewContext } from "./review.js";
 
-const NOT_FACT: Record<Exclude<Point["kind"], "fact">, { label: LabelKey; reason: string }> = {
+const NOT_FACT: Record<Exclude<Point["kind"], "fact" | "question">, { label: LabelKey; reason: string }> = {
   opinion: { label: "opinion", reason: "这是评价，没有真假可查。" },
   forecast: { label: "uncheckable", reason: "还没发生的事，现在没人能证实。" },
   private: { label: "uncheckable", reason: "没有公开记录，网上查不到。" },
@@ -14,6 +15,7 @@ const backed = (label: LabelKey, evidence: Evidence[]): boolean => {
   const supports = evidence.some((e) => e.stance === "supports");
   const refutes = evidence.some((e) => e.stance === "refutes");
   switch (label) {
+    case "answered":
     case "true":
     case "mostly-true": return supports;
     case "false": return refutes;
@@ -29,18 +31,16 @@ function wholeFrom(points: PointVerdict[]): LabelKey {
   const main = points.filter((p) => p.point.main);
   const labels = new Set((main.length ? main : points).map((p) => p.label));
   if (labels.size === 1) return [...labels][0]!;
-  const settled = [...labels].filter((l) => !["unresolved", "uncheckable", "opinion"].includes(l));
-  if (!settled.length) return "unresolved";
-  if (settled.every((l) => TRUEISH.has(l))) {
-    // 有一点对、另一点查不清：不能说整段都对。事实没错、剩下的是看法：整段算看法。
-    if (labels.has("unresolved") || labels.has("uncheckable")) return "unresolved";
-    return labels.has("opinion") ? "opinion" : "mostly-true";
-  }
+  if (labels.has("unresolved") || labels.has("uncheckable")) return "unresolved";
+  labels.delete("answered");
+  if (labels.size === 1) return [...labels][0]!;
+  const settled = [...labels].filter((l) => l !== "opinion");
+  if (settled.every((l) => TRUEISH.has(l))) return labels.has("opinion") ? "opinion" : "mostly-true";
   return settled.length === 1 ? settled[0]! : "partly-true";
 }
 
 const TRUEISH: ReadonlySet<LabelKey> = new Set(["true", "mostly-true"]);
-const UNSETTLED_ANSWER = "找到的公开资料没有直接回答这件事，现在还不能说真假。";
+const UNSETTLED_ANSWER = "现有资料还不足以判断。";
 
 type Source = { page: Page; match: ReturnType<typeof quoteMatcher> };
 type DraftPoint = Draft["points"][number];
@@ -49,11 +49,25 @@ type DraftPoint = Draft["points"][number];
 function realQuotes(point: Point, drafted: DraftPoint | undefined, pages: Source[], lost: string[]): Evidence[] {
   const evidence: Evidence[] = [];
   for (const item of drafted?.evidence ?? []) {
-    const source = pages[Number(/\d+/.exec(item.source)?.[0] ?? 0) - 1];
+    const source = pages[Number(/^(?:【|\[)?S(\d+)(?:】|\])?$/i.exec(item.source.trim())?.[1] ?? 0) - 1];
     const quote = source?.match(item.quote, point.claim);
     if (!quote && item.quote?.trim()) lost.push(item.quote.trim());
     if (!source || !quote || evidence.some((e) => e.quote === quote)) continue;
-    evidence.push({ page: source.page, quote, stance: item.stance === "supports" || item.stance === "refutes" ? item.stance : "background" });
+    // 草稿偶尔漏标方向。先保留候选，后面的独立复核决定它能否用来判定。
+    const stance = item.stance === "background" ? "background" : point.kind === "question" ? "supports"
+      : item.stance === "refutes" || item.stance === "supports" ? item.stance : drafted?.label === "false" ? "refutes" : "supports";
+    // 相邻引文可能分别交代时间和事件。只能取连续的原文，不能跳过中间的文字。
+    const previous = evidence[evidence.length - 1];
+    if (previous?.page === source.page && previous.stance === stance) {
+      const start = source.page.text.indexOf(previous.quote);
+      const end = source.page.text.indexOf(quote);
+      const between = end - start - previous.quote.length;
+      if (between >= 0 && between <= 6 && /^[\s。？！.?!]*$/.test(source.page.text.slice(start + previous.quote.length, end))) {
+        const span = source.page.text.slice(start, end + quote.length);
+        if (source.match(span, point.claim) === span) { previous.quote = span; continue; }
+      }
+    }
+    evidence.push({ page: source.page, quote, stance });
   }
   return evidence;
 }
@@ -64,25 +78,67 @@ function judgePoint(point: Point, drafted: DraftPoint | undefined, pages: Source
   const evidence = realQuotes(point, drafted, pages, lost);
   if (point.kind === "forecast" && drafted?.label !== "false") return { point, ...NOT_FACT.forecast, evidence, missing: "" };
   const missing = drafted?.missing ?? "";
-  if (!drafted || !backed(drafted.label, evidence)) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
+  if (!drafted || !evidence.length) return { point, label: "unresolved", evidence, reason: "没有找到能直接证明或推翻它的原文。", missing };
+  if (point.kind === "question" && drafted.label !== "unresolved" && drafted.label !== "disputed") {
+    return { point, label: "answered", evidence, reason: drafted.reason, missing };
+  }
   const harm = drafted.label === "false" && drafted.harm !== "none" ? { harm: drafted.harm } : {};
   return { point, label: drafted.label, evidence, reason: drafted.reason, missing, ...harm };
 }
 
-/**
- * 整段的判断。平时听模型的，它看得到整段话的轻重；三种情况改用各点推出来的：
- * 有一个主要的点不是模型原来那个判断（被退回，或本来就不是事实）；主要的点里有错的、也有不全错的；整段的标签没有原句撑着。
- */
-function wholeLabel(verdicts: PointVerdict[], draftedLabel: (v: PointVerdict) => LabelKey | undefined, draft: Draft): LabelKey {
-  const derived = wholeFrom(verdicts);
-  const main = verdicts.filter((v) => v.point.main);
-  const asDrafted = main.length > 0 && main.every((v) => v.point.kind === "fact" && draftedLabel(v) === v.label);
-  const mixed = main.some((v) => v.label === "false") && main.some((v) => v.label !== "false");
-  if (!asDrafted || mixed) return derived;
-  return backed(draft.label, main.flatMap((v) => v.evidence)) ? draft.label : derived;
+/** 只有可复核的分点可以进入摘要。补查不能用一份整段草稿覆盖已核实的其他点。 */
+export function fromPoints(points: PointVerdict[]): Verdict {
+  const label = wholeFrom(points);
+  const main = points.filter(p => p.point.main);
+  const confirmed = main.filter(p => !["unresolved", "disputed", "uncheckable", "opinion"].includes(p.label));
+  const facts = [...new Set(confirmed.map(p => p.reason).filter(Boolean))];
+  const open = main.filter(p => p.label === "unresolved");
+  const missing = open.find(p => p.missing)?.missing.trim().replace(/[。；，]+$/, "");
+  const gap = missing && missing.length <= 62 ? missing : "";
+  const partial = facts.length ? (gap && gap.length < 42 && /^(还|缺|暂|没|需|未)/.test(gap) ? gap + "。" : "其余要点还缺直接依据。")
+    : gap && /^(?:尚|若|还|需|没有|未|缺|暂|无|请|要|以|现有)/.test(gap) ? gap + "。"
+    : gap ? `还需要核对：${gap}。` : UNSETTLED_ANSWER;
+  const answer = [...facts, open.length ? partial : ""].join("") ||
+    main.map(p => p.reason).filter(Boolean).join("") || labelText(label);
+  return { label, points, answer, twist: "", advice: "", nextQueries: [], quotesFailed: false, lostQuotes: [] };
 }
 
-export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdict {
+function uncertain(row: PointVerdict) {
+  row.label = "unresolved";
+  row.reason = row.evidence.length ? "这段原文只能提供背景，还不能证明这一点。" : "没找到能直接核实这一点的原句。";
+  delete row.harm;
+  row.evidence = row.evidence.map(e => ({ ...e, stance: "background" }));
+}
+
+export function combineRounds(first: Verdict, next: Verdict): Verdict {
+  const rank = (v: PointVerdict) => v.label === "unresolved" ? 0 : v.label === "disputed" ? 1 : 2;
+  const selected = first.points.map((a, i) => {
+    const b = next.points[i];
+    if (!b || a.point.id !== b.point.id) return a;
+    // 未发生的事无法证实，不代表先前查到的反证失效。
+    if (a.point.kind === "forecast") {
+      if (b.label === "false") return b;
+      if (a.label === "false" && b.label === "uncheckable") return a;
+    }
+    if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b;
+    if (a.label === "unresolved") {
+      const seen = new Set<string>();
+      const evidence = [...b.evidence, ...a.evidence].sort((x, y) => y.page.date.localeCompare(x.page.date)).filter(e => !seen.has(e.quote) && seen.add(e.quote));
+      return { ...b, evidence, missing: b.missing || a.missing };
+    }
+    if (a.label !== b.label && !(TRUEISH.has(a.label) && TRUEISH.has(b.label))) {
+      const conflict = { ...b, evidence: [...a.evidence, ...b.evidence], missing: "两次核查的结论不同，需要更直接的原始资料" };
+      uncertain(conflict);
+      return conflict;
+    }
+    return b;
+  });
+  if (selected.every((v, i) => v === next.points[i])) return next;
+  if (selected.every((v, i) => v === first.points[i])) return first;
+  return { ...fromPoints(selected), nextQueries: next.nextQueries.length ? next.nextQueries : first.nextQueries };
+}
+
+export async function verifyDraft(points: Point[], pages: Page[], draft: Draft, ctx: ReviewContext): Promise<Verdict> {
   const drafted = new Map(draft.points.map((p) => [p.id, p] as const).reverse());
   const sources = pages.map((page) => ({ page, match: quoteMatcher(page.text) }));
   const lostQuotes = new Set<string>();
@@ -95,34 +151,47 @@ export function verifyDraft(points: Point[], pages: Page[], draft: Draft): Verdi
     }
     return verdict;
   });
-  const draftedLabel = (v: PointVerdict) => drafted.get(v.point.id)?.label;
-  const label = wholeLabel(verdicts, draftedLabel, draft);
-  // 总结和建议属于原标签，改判后只使用核对过的主要分点。
-  const keepWords = label === draft.label;
-  const main = verdicts.some((v) => v.point.main) ? verdicts.filter((v) => v.point.main) : verdicts;
-  const reasons = main.filter((v) => v.label === label || label === "partly-true").map((v) => v.reason.trim()).filter(Boolean);
-  const fallback = label === "unresolved" ? UNSETTLED_ANSWER : [...new Set(reasons)].join("") || `这段话${labelText(label)}。`;
-  const hasTwist = keepWords && !["true", "mostly-true", "unresolved"].includes(label);
+  const review = await reviewEvidence(verdicts, draft, ctx);
+  for (const row of verdicts) {
+    if (row.label === "unresolved" || !backed(row.label, row.evidence)) uncertain(row);
+    if (row.label === "unresolved" && !row.missing) row.missing = "能直接回答这个问题的公开资料";
+  }
+  const summary = fromPoints(verdicts);
+  const { label } = summary;
+  const direct = verdicts.flatMap(v => v.evidence.filter(e => e.stance !== "background"));
+  // 整段标签由程序汇总。只要主要分点仍成立，就可保留独立复核通过的建议；有改判时只展示分点依据。
+  const consistent = direct.length > 0 && verdicts.every(v => {
+    if (!v.point.main) return true;
+    if (["unresolved", "disputed", "uncheckable", "opinion"].includes(v.label)) return false;
+    const proposed = drafted.get(v.point.id)?.label;
+    return v.label === "answered" ? proposed === "true" : proposed === v.label;
+  });
+  const approved = (value: string, ok?: boolean) => consistent && ok && quantitiesMatch(value, direct) ? value : "";
+  // 正文只使用核对过的分句，避免另写的整段摘要引入无出处的事实。
+  const needs = verdicts.filter(v => v.point.main && v.label === "unresolved");
+  // 不把用户的原始叙述拼进补搜请求，搜索只用模型给出的公开主题。
+  const queries = [...(review?.queries ?? []), ...draft.next_queries].map(q => q.trim()).filter(Boolean);
   return {
-    label,
-    answer: (keepWords && draft.answer.trim()) || fallback,
-    twist: hasTwist ? draft.twist.trim() : "",
-    advice: keepWords ? draft.advice.trim() : "",
-    points: verdicts,
-    quotesFailed: lostQuotes.size > 0,
+    ...summary,
+    twist: label !== draft.label || ["answered", "true", "mostly-true"].includes(label) ? "" : approved(draft.twist, review?.twist),
+    advice: approved(draft.advice, review?.advice),
+    quotesFailed: lostQuotes.size > 0 && needs.length > 0,
     lostQuotes: [...lostQuotes],
-    nextQueries: [...new Set(draft.next_queries.map((q) => q.trim()).filter(Boolean))].slice(0, 3),
+    nextQueries: [...new Set(queries)].slice(0, 3), topics: draft.topics.slice(0, 2),
   };
 }
 
 /** 全是评价或外人查不到的事：不搜索，直接说明。 */
 export function verdictWithoutSearch(points: Point[]): Verdict {
-  const verdicts = points.map((point): PointVerdict => ({ point, ...NOT_FACT[point.kind === "fact" ? "private" : point.kind], evidence: [], missing: "" }));
+  const verdicts = points.map((point): PointVerdict => {
+    if (point.kind !== "opinion" && point.kind !== "private") throw new Error("Public point requires search");
+    return { point, ...NOT_FACT[point.kind], evidence: [], missing: "" };
+  });
   const opinion = verdicts.every((v) => v.label === "opinion");
   return {
     label: opinion ? "opinion" : "uncheckable",
     answer: opinion ? "这句话在表达看法，没有能查的事实，信不信由你自己判断。" : "这件事没有公开记录，网上查不出真假。",
     twist: "", nextQueries: [], quotesFailed: false, lostQuotes: [], points: verdicts,
-    advice: opinion ? "" : "想确认，直接问当事人或管这件事的部门。",
+    advice: opinion ? "" : "可以向当事人核实，或查看当时留下的记录。",
   };
 }

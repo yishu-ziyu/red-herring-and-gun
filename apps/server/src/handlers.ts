@@ -157,6 +157,13 @@ export function createHandlers(env: Record<string, string>) {
       if (existing.inputHash !== inputHash) return sendJson(res, 409, { message: "同一个请求编号对应了不同的内容，刷新页面再试" });
       return sendJson(res, 202, { runId: existing.runId });
     }
+    // 新请求会扇出到多家目录和多个网页。满载时先拒绝，不建任务、不占额度；断线重连仍能接回原任务。
+    const configured = Number(env.MAX_CONCURRENT_CHECKS);
+    const capacity = Number.isSafeInteger(configured) && configured > 0 ? configured : 16;
+    if (runs.activeCount() >= capacity) {
+      res.setHeader("Retry-After", "5");
+      return sendJson(res, 503, { message: "正在核查的人较多，原话还在输入框里。请稍后再试，这次不扣次数。" });
+    }
     const reservation = reserveFreeCheck(req, res);
     if (!reservation) return;
     const started = runs.start({

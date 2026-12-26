@@ -51,6 +51,7 @@ function useCheck(route: Route): Loaded {
 export default function App() {
   const route = useRoute();
   const [history, setHistory] = useState(false);
+  useEffect(() => { if (route.view === "share") setHistory(false); }, [route.view]);
   return (
     <>
       <header className="mx-auto flex min-h-16 w-[calc(100%-2rem)] max-w-[1088px] flex-wrap items-center justify-between gap-x-1 border-b border-line sm:min-h-19">
@@ -64,7 +65,7 @@ export default function App() {
       </header>
       {route.view === "home" ? <Home /> : null}
       {route.view !== "home" ? <RecordPage key={route.view + "/" + route.id} route={route} /> : null}
-      <History open={history} onClose={() => setHistory(false)} />
+      {route.view !== "share" ? <History open={history} onClose={() => setHistory(false)} /> : null}
     </>
   );
 }
