@@ -101,13 +101,9 @@ function positiveMs(value: number | undefined): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-/** 对可重试的连接失败，在同一提供方内最多尝试 3 次。 */
-const CONNECT_ATTEMPTS = 3;
-/**
- * 所有提供方都连不上说明是本机网络断了，换提供方没有用，而调查还有时间：等一下再整轮试。
- * 次数有上限；有任何一家连上了（哪怕回了错误）就不算断网。
- */
-const CONNECT_OUTAGE_WAITS_MS = [15_000, 30_000];
+// 每家先重试一次。整轮只有连接错误时，短暂等待后再试一轮。
+const CONNECT_ATTEMPTS = 2;
+const CONNECT_OUTAGE_WAITS_MS = [1_000];
 
 /** 调一次模型，拿回按 schema 校验过的对象。 */
 export async function callJson<T>(params: CallJsonParams): Promise<T> {
