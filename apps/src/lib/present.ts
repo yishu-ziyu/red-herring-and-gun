@@ -8,9 +8,6 @@ export type Tone = "yes" | "half" | "no" | "open";
 const TONE: Record<(typeof LABEL_TONE)[LabelKey], Tone> = { positive: "yes", mixed: "half", negative: "no", muted: "open" };
 export const toneOf = (label: LabelKey | null): Tone => (label ? TONE[LABEL_TONE[label]] : "open");
 export const TONE_TEXT: Record<Tone, string> = { yes: "text-yes", half: "text-half", no: "text-no", open: "text-open" };
-export const TONE_MARK: Record<Tone, string> = {
-  yes: "bg-yes/10 decoration-yes", half: "bg-half/12 decoration-half", no: "bg-no/10 decoration-no", open: "bg-open/8 decoration-open/60",
-};
 
 /** 旧版把读图结果、追问说明拼在原话后面。 */
 export function messageOf(originalClaim: string): string {
