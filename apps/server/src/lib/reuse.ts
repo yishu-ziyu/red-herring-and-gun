@@ -45,7 +45,6 @@ function relocateSpans(snapshot: InvestigationSnapshot, message: string): Invest
 export function commitReusedResult(runs: RunService, run: { runId: string; message: string }, source: PublishedRunResult): void {
   const { runId, message } = run;
   const recorder = createRunRecorder(runId);
-  recorder.recordMaterial({ kind: "original-input", content: JSON.stringify(runs.getInput(runId) ?? { claim: message }) });
   const sourceRecorder = createRunRecorder(source.runId);
   const copied = new Map<string, string>();
   const copy = (materialId: string | undefined): string | undefined => {
