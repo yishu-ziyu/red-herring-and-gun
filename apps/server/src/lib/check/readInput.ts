@@ -4,14 +4,14 @@ import { MAX_IMAGES } from "../../../../shared/limits.js";
 import { canonicalizeUrl } from "../publicWeb.js";
 import { callJson } from "../providerRouter.js";
 import { readPageText } from "../sourceContent.js";
-import { relevantPassage } from "./passage.js";
 import type { Page } from "./types.js";
 
 const MAX_LINKS = 3;
-/** 原话加上图片里读出的字，最多给模型这么多；贴文字的上限是 8000，只有图里字特别多才会碰到。 */
+/** 原话、图片里读出的字和链接里的文章，合起来最多给模型这么多。 */
 const MAX_PROMPT_CHARS = 20_000;
 const IMAGE_TIMEOUT_MS = 60_000;
-const URL_RE = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef"'<>]+/g;
+// 路径、查询和片段允许中文。句读或空白结束链接，避免把网址里的字当成另一条说法。
+const URL_RE = /https?:\/\/[^\s\u3000-\u303f\uff00-\uffef"'<>“”‘’/?#\p{Script=Han}]+(?:[/?#][^\s\u3000-\u303f\uff00-\uffef"'<>“”‘’]*)?/gu;
 
 export class UnreadableMaterialError extends Error {
   constructor(readonly what: "image" | "link") {
@@ -23,9 +23,7 @@ export class UnreadableMaterialError extends Error {
 export type ReadInput = {
   /** 页面上显示的原话。 */
   message: string;
-  /** 给模型看的：原话，带链接时后面接上链接里的正文。 */
-  prompt: string;
-  /** 原话里的链接打开后的网页。 */
+  /** 原话里的链接打开后的网页。passage 先是全文，拆出要查的点以后才挑段落。 */
   linkedPages: Page[];
   missingArticle?: boolean;
   /** 有一部分没读出来时，页面上要写明的那句话。 */
@@ -56,6 +54,10 @@ async function readImages(images: string[], ctx: ExecutionBudget & { env: Record
   return [text.trim(), scene.trim() && `（画面：${scene.trim()}）`].filter(Boolean).join("\n");
 }
 
+const joined = (message: string, linkedPages: Page[]) => [message, ...linkedPages.map((page) => `【链接里的文章：${page.title}】\n${page.passage}`)].join("\n\n");
+/** 给模型看的：原话，带链接时后面接上链接里的文章。 */
+export const promptOf = (message: string, linkedPages: Page[]) => joined(message, linkedPages).slice(0, MAX_PROMPT_CHARS);
+
 export async function readInput(pasted: string, images: string[], ctx: ExecutionBudget & { env: Record<string, string> }): Promise<ReadInput> {
   const own = pasted.trim();
   const distinct = new Map<string, string>();
@@ -76,7 +78,7 @@ export async function readInput(pasted: string, images: string[], ctx: Execution
   ]);
   const linkedPages = reads.flatMap((read, i): Page[] => read ? [{
     url: urls[i]!, title: read.title || urls[i]!, site: new URL(urls[i]!).hostname.replace(/^www\./, ""), date: read.date,
-    text: read.text, passage: relevantPassage(read.text, [read.title, own.replace(URL_RE, "")]), truncated: read.truncated, retrievedAt: new Date().toISOString(),
+    text: read.text, passage: read.text, truncated: read.truncated, retrievedAt: new Date().toISOString(),
   }] : []);
 
   const words = own.replace(URL_RE, "").trim();
@@ -84,15 +86,14 @@ export async function readInput(pasted: string, images: string[], ctx: Execution
   const missing = [images.length && !seen ? "图片没读出来" : "", urls.length > linkedPages.length ? `${urls.length > 1 ? "有链接" : "链接"}打不开` : ""].filter(Boolean);
   // 只贴了链接：页面上显示那篇文章的标题，不只显示一串网址。
   const message = [words ? own : "", seen, !words && !seen ? linkedPages.map((page) => page.title).join("\n") : ""].filter(Boolean).join("\n\n");
-  const tooLong = message.length > MAX_PROMPT_CHARS;
+  const tooLong = joined(message, linkedPages).length > MAX_PROMPT_CHARS || linkedPages.some((page) => page.truncated);
   const notice = [
     links.length > MAX_LINKS ? `只尝试打开前 ${MAX_LINKS} 个不同的链接，其余 ${links.length - MAX_LINKS} 个已跳过。` : "",
     missing.length ? `${missing.join("，")}，只按读到的部分查。` : "",
-    tooLong ? `内容太长，只查了前 ${MAX_PROMPT_CHARS} 字。` : "",
+    tooLong ? "内容太长，后面的部分没有查。" : "",
   ].join("");
   return {
     message,
-    prompt: [message.slice(0, MAX_PROMPT_CHARS), ...linkedPages.map((page) => `【链接里的文章：${page.title}】\n${page.passage}`)].join("\n\n"),
     linkedPages,
     missingArticle: !!urls.length && !linkedPages.length && /这篇|该文|文中|这条链接|这个链接|这网页|this (?:link|article|page)/i.test(words),
     ...(notice ? { notice } : {}),

@@ -6,7 +6,7 @@ import type { InvestigationSnapshot } from "../../../../shared/investigation/sch
 import { withExecutionBudget, type ExecutionBudget } from "../executionBudget.js";
 import type { RunRecorder } from "../runRecorder.js";
 import { gather } from "./gather.js";
-import type { ReadInput } from "./readInput.js";
+import { promptOf, type ReadInput } from "./readInput.js";
 import { calculate } from "./calculate.js";
 import { MAX_CHARS, relevantPassage } from "./passage.js";
 import { combineRounds, fromPoints, verdictWithoutSearch, verifyDraft } from "./verify.js";
@@ -30,7 +30,7 @@ const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Sha
 type CheckResult = { outcome: "clarify"; question: string } | { outcome: "completed"; snapshot: InvestigationSnapshot };
 
 export async function runCheck(input: CheckInput): Promise<CheckResult> {
-  const { message, prompt, linkedPages, recorder } = input;
+  const { message, linkedPages, recorder } = input;
   const ctx = { env: input.env, signal: input.signal, deadlineMs: input.deadlineMs };
   const state: CheckState = { message, phase: "received", points: [], pages: [], linkedPages, notice: input.notice };
   const publish = (change: Partial<CheckState>) => {
@@ -54,13 +54,13 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
   for (const page of linkedPages) page.materialId ??= recorder?.recordMaterial({ url: page.url, kind: "page-excerpt", content: page.text, metadata: { title: page.title } });
   publish({});
   if (input.missingArticle) return { outcome: "clarify", question: "没有读到这篇文章。可以贴出要核对的原文吗？" };
-  const calculations = !linkedPages.length && !input.notice && prompt === message ? calculate(message) : null;
+  const calculations = !linkedPages.length && !input.notice ? calculate(message) : null;
   if (calculations) {
     state.points = calculations.map(v => v.point);
     return finish(fromPoints(calculations));
   }
   const date = today();
-  const parsed = await understand(prompt, date, ctx);
+  const parsed = await understand(promptOf(message, linkedPages), date, ctx);
   input.signal?.throwIfAborted();
   note("understand", parsed);
   if (parsed.kind === "clarify") return { outcome: "clarify", question: parsed.question };
@@ -69,6 +69,8 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
   if (parsed.kind === "local") return finish(verdictWithoutSearch(points));
   const { queries, plan } = parsed;
   const focus = points.map((p) => p.claim);
+  for (const page of linkedPages) page.passage = relevantPassage(page.text, focus);
+  const prompt = promptOf(message, linkedPages);
   const isComparison = points.length > 1 || plan.entities.length > 1;
   publish({ phase: "investigating", activity: "search", timeSensitive: plan.timeSensitive });
   await gather(queries, focus, linkedPages, { ...ctx, plan }, keep);
