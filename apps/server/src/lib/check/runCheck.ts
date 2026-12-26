@@ -25,7 +25,9 @@ function preferVerdict(first: Verdict, next: Verdict): Verdict {
     if (!previous.point.main) continue;
     const current = next.points[i]!;
     if (rank(current.label) < rank(previous.label)) return first;
-    if (rank(current.label) > rank(previous.label)) improved = true;
+    // 预测通常无法证实，但补搜可能找到足以驳斥它的原始证据。
+    const refuted = previous.point.kind === "forecast" && previous.label === "uncheckable" && current.label === "false";
+    if (refuted || rank(current.label) > rank(previous.label)) improved = true;
     else if (previous.label !== current.label) return first;
   }
   return improved ? next : first;
