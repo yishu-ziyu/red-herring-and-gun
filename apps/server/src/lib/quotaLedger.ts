@@ -68,9 +68,20 @@ type BucketRows = Array<[string, Bucket]>;
 /** 键名已经写在线上的 quota.json 里，不能改：guests、guestsByIp 是核查，shareGuests、shareIps 是分享。 */
 type QuotaFile = { guests?: BucketRows; guestsByIp?: BucketRows; shareGuests?: BucketRows; shareIps?: BucketRows };
 
+let activeDay = shanghaiDayKey();
+
+function rollDay() {
+  const day = shanghaiDayKey();
+  if (day === activeDay) return;
+  for (const { guests, ips } of Object.values(buckets)) {
+    guests.clear();
+    ips.clear();
+  }
+  activeDay = day;
+}
+
 function todayUsage(): QuotaFile {
-  const today = shanghaiDayKey();
-  const rows = (map: Map<string, Bucket>): BucketRows => [...map.entries()].filter(([, b]) => b.day === today);
+  const rows = (map: Map<string, Bucket>): BucketRows => [...map];
   return {
     guests: rows(buckets.check.guests),
     guestsByIp: rows(buckets.check.ips),
@@ -80,10 +91,9 @@ function todayUsage(): QuotaFile {
 }
 
 {
-  const today = shanghaiDayKey();
   const restored = readQuotaFile<QuotaFile>();
   const restore = (map: Map<string, Bucket>, rows: BucketRows | undefined) => {
-    for (const [key, b] of rows ?? []) if (b.day === today) map.set(key, { ...b, inflight: 0 });
+    for (const [key, b] of rows ?? []) if (b.day === activeDay) map.set(key, { ...b, inflight: 0 });
   };
   if (restored) {
     restore(buckets.check.guests, restored.guests);
@@ -93,18 +103,17 @@ function todayUsage(): QuotaFile {
   }
 }
 
-export const saveQuota = (): void => writeQuotaFile(todayUsage());
+export const saveQuota = (): void => {
+  rollDay();
+  writeQuotaFile(todayUsage());
+};
 
-function syncBucket(bucket: Bucket | undefined, day: string): Bucket {
-  if (!bucket || bucket.day !== day) return { day, used: 0, inflight: 0 };
-  return bucket;
-}
-
-function bucketsFor(identity: GuestIdentity, kind: QuotaKind, now = Date.now()) {
-  const day = shanghaiDayKey(now);
+function bucketsFor(identity: GuestIdentity, kind: QuotaKind) {
+  rollDay();
+  const day = activeDay;
   const { guests, ips } = buckets[kind];
-  const guest = syncBucket(guests.get(identity.id), day);
-  const ip = syncBucket(ips.get(identity.ipKey), day);
+  const guest = guests.get(identity.id) ?? { day, used: 0, inflight: 0 };
+  const ip = ips.get(identity.ipKey) ?? { day, used: 0, inflight: 0 };
   // 核查用量还记在访客 cookie 里：只合并本人的内存与 cookie 计数；IP 聚合用量只用于 IP 限额，不能计入个人额度。
   if (kind === "check" && identity.cookieUse?.day === day) guest.used = Math.max(guest.used, identity.cookieUse.used);
   guests.set(identity.id, guest);
