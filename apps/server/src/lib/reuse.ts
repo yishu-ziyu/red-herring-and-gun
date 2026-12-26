@@ -17,29 +17,13 @@ export function findReusableResult(runs: RunService, message: string, now = Date
     if (!result || result.kind !== "final" || result.createdAt < since) continue;
     if (!snapshot || snapshot.originalClaim !== key || snapshot.method !== CHECK_METHOD || snapshot.phase !== "complete" || !snapshot.conclusion || snapshot.reusedFrom) continue;
     try {
-      createRunRecorder(runId).validateSnapshot(snapshot, { requireEvidenceMaterials: true });
+      createRunRecorder(runId).validateSnapshot(snapshot);
     } catch {
       continue;
     }
     return result;
   }
   return null;
-}
-
-function relocateSpans(snapshot: InvestigationSnapshot, message: string): InvestigationSnapshot {
-  if (snapshot.originalClaim === message) return snapshot;
-  const previous = snapshot.originalClaim;
-  return {
-    ...snapshot,
-    originalClaim: message,
-    claims: snapshot.claims.map((claim) => {
-      if (!claim.originalSpan) return claim;
-      const { originalSpan, ...rest } = claim;
-      const piece = previous.slice(originalSpan.start, originalSpan.end);
-      const start = piece ? message.indexOf(piece) : -1;
-      return start >= 0 ? { ...rest, originalSpan: { start, end: start + piece.length } } : rest;
-    }),
-  };
 }
 
 export function commitReusedResult(runs: RunService, run: { runId: string; message: string }, source: PublishedRunResult): void {
@@ -62,7 +46,8 @@ export function commitReusedResult(runs: RunService, run: { runId: string; messa
     copied.set(materialId, next);
     return next;
   };
-  const base = relocateSpans(structuredClone(source.snapshot), message);
+  const base = source.snapshot;
+  if (base.originalClaim !== message) throw new Error("Cannot reuse a different claim");
   const checkedAt = base.checkedAt ?? new Date(source.createdAt).toISOString();
   const snapshot: InvestigationSnapshot = {
     ...base,
