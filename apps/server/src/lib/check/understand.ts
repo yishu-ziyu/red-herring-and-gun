@@ -169,7 +169,7 @@ function compile(output: Reply, message: string, limits: Limits, today: string, 
     const action = raw.action?.trim();
     const caution = kind === "fact" && raw.risk && raw.risk !== "none" && action && action.length >= 2 && quote.includes(action)
       ? raw.risk : undefined;
-    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind, main: raw.main, timeSensitive, caution });
+    points.push({ id: `p${points.length + 1}`, quote, claim: text, ...(explicit ? { scopeClaim: claim } : {}), kind, main: raw.main, timeSensitive, caution });
   }
   const [first, ...rest] = points;
   if (!first) throw new InvalidPlanError("Check requires a point");
