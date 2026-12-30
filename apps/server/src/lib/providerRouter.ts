@@ -44,8 +44,10 @@ function noteProviderFailure(provider: ModelProvider, model: string, error: unkn
 function providersFor(env: Record<string, string>, step: ModelStep, withImages: boolean): ModelProvider[] {
   const ordered = configuredOrder(env, step);
   if (!withImages) return ordered;
-  const vision = ordered.filter((provider) => provider.vision);
-  return vision.length > 0 ? vision : MODEL_PROVIDERS.filter((provider) => provider.vision);
+  const supportsImages = (provider: ModelProvider) =>
+    provider.vision && (provider.acceptsImages?.(provider.modelFor(env, step, true)) ?? true);
+  const vision = ordered.filter(supportsImages);
+  return vision.length > 0 ? vision : MODEL_PROVIDERS.filter(supportsImages);
 }
 
 function configuredOrder(env: Record<string, string>, step: ModelStep): ModelProvider[] {

@@ -22,6 +22,7 @@ export interface ModelReply {
 export interface ModelProvider {
   id: "minimax" | "deepseek" | "stepfun" | "anthropic";
   vision: boolean;
+  acceptsImages?: (model: string) => boolean;
   apiKeyEnv: string;
   configured(env: Record<string, string>): boolean;
   modelFor(env: Record<string, string>, step: ModelStep, withImages: boolean): string;

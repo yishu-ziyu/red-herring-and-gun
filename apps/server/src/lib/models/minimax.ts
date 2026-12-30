@@ -72,9 +72,10 @@ export function minimaxAuthHeaders(env: Record<string, string>, apiKey: string):
 export const minimax: ModelProvider = {
   id: "minimax",
   vision: true,
+  acceptsImages: isM4,
   apiKeyEnv: "MINIMAX_API_KEY",
   configured: (env) => Boolean(envValue(env, "MINIMAX_API_KEY")),
-  modelFor: (env, step) => modelFromEnv(env, "MINIMAX", step, "MiniMax-M4"),
+  modelFor: (env, step, withImages) => modelFromEnv(env, "MINIMAX", withImages ? "vision" : step, "MiniMax-M4"),
   timeoutMs(env, model) {
     if (isM4(model)) return getTimeoutMs(env, "MINIMAX_M4_PROVIDER_TIMEOUT_MS", M4_DEFAULT_TIMEOUT_MS);
     if (isM3(model)) return getTimeoutMs(env, "MINIMAX_M3_PROVIDER_TIMEOUT_MS", M3_DEFAULT_TIMEOUT_MS);
