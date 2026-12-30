@@ -64,7 +64,7 @@ export async function runCheck(input: CheckInput): Promise<CheckResult> {
     return finish(fromPoints(calculations));
   }
   const date = today();
-  const parsed = await understand(promptOf(message, linkedPages), date, ctx);
+  const parsed = await understand(promptOf(message, linkedPages), date, ctx, input.typedWithImage);
   input.signal?.throwIfAborted();
   note("understand", parsed);
   if (parsed.kind === "clarify") return { outcome: "clarify", question: parsed.question };

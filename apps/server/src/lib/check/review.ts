@@ -178,7 +178,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
 
   const points = rows.map(row => ({
     point: row.point.id, checkScope: scopedPoint(row.point), timeSensitive: row.point.timeSensitive ?? ctx.timeSensitive, requireCounter: needsCounterexample(row) || (row.point.kind === "question" && allRegions(row.point.quote) && negatesUniversal(row.reason)), requireEvent: !!eventYear(row),
-    kind: row.point.kind, original: row.point.quote, claim: row.point.claim, facts: factsOf(row.reason), label: row.label,
+    kind: row.point.kind, original: row.point.quote, claim: row.point.claim, scopeClaim: row.point.scopeClaim, facts: factsOf(row.reason), label: row.label,
     citations: entries.flatMap(({ row: owner, e }, id) => {
       if (owner !== row) return [];
       const role = row.point.kind === "question" ? "回答问题" : e.stance === "supports" ? "支持原主张" : "反驳原主张";
@@ -189,7 +189,7 @@ export async function reviewEvidence(rows: PointVerdict[], draft: Draft, ctx: Re
   })).filter(p => p.citations.length);
   const review = await callJson<Review>({
     step: "weigh", env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 3000,
-    system: instructions,
+    system: points.some(p => p.scopeClaim) ? instructions + "\n附图问题的 scopeClaim 补全了指代，必须按其中对应的主体、地区、时间和适用条件检查引文。具体要回答什么以 original 为准，不增添原问题没问的附加要求。" : instructions,
     user: JSON.stringify({ today: ctx.today, points, advice: draft.advice, twist: draft.twist }),
     schema,
   });

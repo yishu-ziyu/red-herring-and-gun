@@ -113,7 +113,7 @@ export class InvalidPlanError extends Error {}
 
 type Reply = Partial<PublicPlan> & { intent: "clarify" | "check"; question?: string; timeSensitive?: boolean; points: Array<{ quote: string; claim: string; kind: PointKind; main: boolean; timeSensitive?: boolean; action?: string; risk?: "body" | "money" | "none" }>; more?: boolean; queries: string[] };
 
-export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }): Promise<Understanding> {
+export async function understand(message: string, today: string, ctx: ExecutionBudget & { env: Record<string, string> }, typedWithImage?: string): Promise<Understanding> {
   const quick = clarificationFor(message);
   if (quick) return { kind: "clarify", question: quick };
   const limits = limitsFor(message);
@@ -121,9 +121,11 @@ export async function understand(message: string, today: string, ctx: ExecutionB
     ctx.signal?.throwIfAborted();
     const output = await callJson<Reply>({
       step: "understand", system: systemFor(limits) + feedback, schema, env: ctx.env, signal: ctx.signal, deadlineMs: ctx.deadlineMs, maxTokens: 6000,
-      user: `今天是 ${today}。\n\n原话：\n${message}`,
+      user: typedWithImage
+        ? `今天是 ${today}。用户另写的文字：\n${typedWithImage}\n\n下面是截图和关联材料，只用于补全指代和理解上下文。用户有明确问题时，逐项按所问范围核对，不把图片中相邻的其他断言加作必要条件。用户要求核查整份材料时，才逐项提取其中的主张。\n${message.slice(typedWithImage.length).trim()}`
+        : `今天是 ${today}。\n\n原话：\n${message}`,
     });
-    return compile(output, message, limits, today);
+    return compile(output, message, limits, today, typedWithImage);
   };
   try { return await parse(); }
   catch (error) {
@@ -132,7 +134,7 @@ export async function understand(message: string, today: string, ctx: ExecutionB
   }
 }
 
-function compile(output: Reply, message: string, limits: Limits, today: string): Understanding {
+function compile(output: Reply, message: string, limits: Limits, today: string, typedWithImage?: string): Understanding {
   if (output.intent === "clarify" && !output.points.length && !output.queries.length) {
     // 已说清时间、地点和自身动作的单句经历无需用户继续提供个人细节。
     if (/^我(?:今天|昨天|前天|昨晚|刚才|上周末|早上|晚上)在(?:家里?|宿舍|自己房间|办公室|学校|楼下)[\p{Script=Han}]{1,5}了[\p{Script=Han}\d]{2,12}[。！!]?$/u.test(message)
@@ -156,14 +158,18 @@ function compile(output: Reply, message: string, limits: Limits, today: string):
     const choice = /(?:是|属于|代表|指)[^？?。！!；;]{1,40}还是[^？?。！!；;]{1,40}[？?]$/u;
     const kind = raw.kind === "fact" && quote.includes("还是") && choice.test(claim)
       && !/无论|不论|不管|对吗|真的吗|是否属实/.test(quote) ? "question" : raw.kind;
-    const text = kind === "question" && !/[?？]$/.test(claim)
+    // A complete question typed beside a screenshot is the scope of this check.
+    // The screenshot and search terms already supply context for pronouns.
+    const explicit = kind === "question" && typedWithImage?.includes(quote) && /[?？]$/.test(quote)
+      && output.points.filter(p => p.quote === raw.quote).length === 1;
+    const text = explicit ? quote : kind === "question" && !/[?？]$/.test(claim)
       ? claim.replace(/[。.]$/, "") + "？" : claim;
     const timeSensitive = isTimeSensitive(quote + " " + claim,
       raw.timeSensitive === true || (output.points.length === 1 && output.timeSensitive === true), today);
     const action = raw.action?.trim();
     const caution = kind === "fact" && raw.risk && raw.risk !== "none" && action && action.length >= 2 && quote.includes(action)
       ? raw.risk : undefined;
-    points.push({ id: `p${points.length + 1}`, quote, claim: text, kind, main: raw.main, timeSensitive, caution });
+    points.push({ id: `p${points.length + 1}`, quote, claim: text, ...(explicit ? { scopeClaim: claim } : {}), kind, main: raw.main, timeSensitive, caution });
   }
   const [first, ...rest] = points;
   if (!first) throw new InvalidPlanError("Check requires a point");

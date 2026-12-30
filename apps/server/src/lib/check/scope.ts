@@ -25,7 +25,7 @@ const temporary = /试点(?:期间|阶段|政策|范围|工作|地区|城市|项
 const changing = /调价|现任|(?:名额|价格|票价|费率|班次|时刻表|营业时间|开放时间|开馆|闭馆)[^。；]{0,20}(?:\d|[一二三四五六七八九十]+[元点时人]|为|调整|暂停|变更)|\d{1,2}[:时点][^。；]{0,12}(?:开馆|闭馆|开放|营业)/;
 
 export function scopedPoint(point: Point) {
-  const text = point.quote + " " + point.claim;
+  const text = point.quote + " " + (point.scopeClaim ?? point.claim);
   return !!point.timeSensitive || policy.test(text) || occasions.test(text) || allRegions(text);
 }
 
@@ -82,10 +82,10 @@ export function sameDayNotice(point: Point, { page, quote }: Evidence, today: st
 
 /** 错期引文先退回背景，不让它挤掉同一点其他真正适用的证明。 */
 export function periodOf(point: Point, item: Evidence, today: string) {
-  const asked = point.quote + " " + point.claim;
+  const asked = point.quote + " " + (point.scopeClaim ?? point.claim);
   const currentYear = Number(today.slice(0, 4));
   if (!scopedPoint(point)) return { historic: false, gap: "", standing: 0 };
-  const comparison = comparedYears(point.quote, currentYear);
+  const comparison = comparedYears(point.scopeClaim ?? point.quote, currentYear);
   const year = requestedYear(asked, currentYear, !!point.timeSensitive);
   if (!year && !comparison.length) return { historic: false, gap: "", standing: 0 };
   // 原话把年份说错，或让人在两个年份里选时，写着另一年的原句正是答案。每年各有安排的事不能这样用。
@@ -129,7 +129,7 @@ export function negatesUniversal(text: string) {
 export function scopeGap(point: Point, item: Evidence, scope: SourceScope | undefined, today: string, original: string, fact: string, counter?: string) {
   if (!scopedPoint(point)) return "";
   const { page, quote } = item;
-  const asked = point.quote + " " + point.claim;
+  const asked = point.quote + " " + (point.scopeClaim ?? point.claim);
   const at = page.text.indexOf(quote);
   const lead = at > 0 ? page.text.slice(Math.max(0, at - 120), at).split(/[。！？”\n]/u).at(-1) : "";
   const region = localRule(quote) || localRule((lead ?? "") + quote) || scope?.region.trim();

@@ -23,6 +23,8 @@ export class UnreadableMaterialError extends Error {
 export type ReadInput = {
   /** 页面上显示的原话。 */
   message: string;
+  /** 用户另写的问题。图片文字仍保留在 message 中，供定位引用。 */
+  typedWithImage?: string;
   /** 原话里的链接打开后的网页。passage 先是全文，拆出要查的点以后才挑段落。 */
   linkedPages: Page[];
   missingArticle?: boolean;
@@ -94,6 +96,7 @@ export async function readInput(pasted: string, images: string[], ctx: Execution
   ].join("");
   return {
     message,
+    ...(words && seen ? { typedWithImage: own } : {}),
     linkedPages,
     missingArticle: !!urls.length && !linkedPages.length && /这篇|该文|文中|这条链接|这个链接|这网页|this (?:link|article|page)/i.test(words),
     ...(notice ? { notice } : {}),
